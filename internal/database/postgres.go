@@ -25,6 +25,7 @@ func AllModels() []any {
 		&domain.Message{},
 		&domain.Attachment{},
 		&domain.MessageReceipt{},
+		&domain.ThreadRead{},
 		&domain.Bot{},
 		&domain.BotTemplate{},
 		&domain.BotSubmission{},
@@ -32,6 +33,7 @@ func AllModels() []any {
 		&domain.IdempotencyRecord{},
 		&domain.OutboxEvent{},
 		&domain.AppLog{},
+		&domain.PushSubscription{},
 	}
 }
 

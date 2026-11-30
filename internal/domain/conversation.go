@@ -37,9 +37,14 @@ type Conversation struct {
 	Members []ConversationMember `gorm:"foreignKey:ConversationID" json:"members,omitempty"`
 
 	// Field tinh toan, khong luu DB.
-	UnreadCount int64 `gorm:"-" json:"unread_count"`
-	// MentionCount = so tin chua doc nhac toi nguoi dang xem (dau "@" canh so chua doc).
+	// UnreadCount / MentionCount: CHI tin goc cua nhom (thread_id IS NULL) chua doc /
+	// chua doc ma nhac toi nguoi dang xem (dau "@" canh so chua doc).
+	UnreadCount  int64 `gorm:"-" json:"unread_count"`
 	MentionCount int64 `gorm:"-" json:"mention_count"`
+	// ThreadUnreadCount / ThreadMentionCount: tong tin chua doc trong MOI thread cua nhom
+	// (moc doc rieng tung thread — bang thread_reads).
+	ThreadUnreadCount  int64 `gorm:"-" json:"thread_unread_count"`
+	ThreadMentionCount int64 `gorm:"-" json:"thread_mention_count"`
 	// AvatarSet: chi dung khi dong bo tu CMS — true = CMS co gui avatarUrl
 	// (ke ca rong = go avatar), false = khong gui -> giu avatar_url hien tai.
 	AvatarSet bool `gorm:"-" json:"-"`

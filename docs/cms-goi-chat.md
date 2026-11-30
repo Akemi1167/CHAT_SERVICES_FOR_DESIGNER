@@ -416,6 +416,11 @@ endpoint này cũng kèm `conversationId` và `threadRootId` (khi tin nằm tron
 riêng người đó và tăng `unreadNotifications`. Người dùng tự đánh dấu đã đọc qua bề mặt FE — CMS
 không cần gọi gì thêm.
 
+Nếu Chat bật Web Push (`WEBPUSH_ENABLED=true`), cùng thông báo đó còn được **đẩy ra thông báo hệ điều
+hành** trên mọi trình duyệt người nhận đã bật — kể cả khi họ đã đóng tab. CMS **không** phải gửi gì thêm;
+`text` chính là dòng nội dung hiện trên thông báo (nên viết ngắn, tự đủ nghĩa, ≤ 240 ký tự). Áp dụng cả cho
+`notify` trong `PATCH /messages/:id`.
+
 ---
 
 ## Trạng thái nhân sự (presence)

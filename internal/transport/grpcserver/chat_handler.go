@@ -234,5 +234,6 @@ func (h *ChatHandler) MarkRead(ctx context.Context, req *chatv1.MarkReadRequest)
 	if err != nil {
 		return nil, err
 	}
-	return &chatv1.MarkReadResponse{UnreadCount: unread}, nil
+	// UnreadCount: so con lai cua nhom neu tin la tin goc, cua thread neu tin nam trong thread.
+	return &chatv1.MarkReadResponse{UnreadCount: unread.UnreadCount}, nil
 }

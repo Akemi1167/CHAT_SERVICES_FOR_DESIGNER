@@ -40,6 +40,7 @@ type Store struct {
 	notifications *NotificationRepo
 	idempotency   *IdempotencyRepo
 	outbox        *OutboxRepo
+	push          *PushSubscriptionRepo
 	tx            *TxManager
 }
 
@@ -56,19 +57,21 @@ func NewStore(db *gorm.DB) *Store {
 		notifications: &NotificationRepo{base: b},
 		idempotency:   &IdempotencyRepo{base: b},
 		outbox:        &OutboxRepo{base: b},
+		push:          &PushSubscriptionRepo{base: b},
 		tx:            &TxManager{db: db},
 	}
 }
 
-func (s *Store) Users() repository.UserRepository                 { return s.users }
-func (s *Store) Conversations() repository.ConversationRepository { return s.conversations }
-func (s *Store) Messages() repository.MessageRepository           { return s.messages }
-func (s *Store) Bots() repository.BotRepository                   { return s.bots }
-func (s *Store) Notifications() repository.NotificationRepository { return s.notifications }
-func (s *Store) Idempotency() repository.IdempotencyRepository    { return s.idempotency }
-func (s *Store) Outbox() repository.OutboxRepository              { return s.outbox }
-func (s *Store) Tx() repository.TxManager                         { return s.tx }
-func (s *Store) DB() *gorm.DB                                     { return s.gormDB }
+func (s *Store) Users() repository.UserRepository                         { return s.users }
+func (s *Store) Conversations() repository.ConversationRepository         { return s.conversations }
+func (s *Store) Messages() repository.MessageRepository                   { return s.messages }
+func (s *Store) Bots() repository.BotRepository                           { return s.bots }
+func (s *Store) Notifications() repository.NotificationRepository         { return s.notifications }
+func (s *Store) Idempotency() repository.IdempotencyRepository            { return s.idempotency }
+func (s *Store) Outbox() repository.OutboxRepository                      { return s.outbox }
+func (s *Store) PushSubscriptions() repository.PushSubscriptionRepository { return s.push }
+func (s *Store) Tx() repository.TxManager                                 { return s.tx }
+func (s *Store) DB() *gorm.DB                                             { return s.gormDB }
 
 type TxManager struct{ db *gorm.DB }
 

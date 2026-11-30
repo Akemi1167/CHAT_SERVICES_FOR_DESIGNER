@@ -445,22 +445,42 @@ func (s *Service) Search(ctx context.Context, in SearchInput, p paging.Page) ([]
 	return items, info, nil
 }
 
+// ReadResult: ket qua MarkRead. ThreadRootID != nil = da doc trong thread do,
+// UnreadCount/MentionCount la so con lai CUA THREAD; nil = so con lai cua nhom (tin goc).
+type ReadResult struct {
+	ThreadRootID *uuid.UUID
+	UnreadCount  int64
+	MentionCount int64
+}
+
 // MarkRead cap nhat moc da doc + luu receipt (de hien "danh sach nguoi da xem").
-func (s *Service) MarkRead(ctx context.Context, actorID, convID, messageID uuid.UUID) (int64, error) {
+//
+// Unread nhom va thread tach rieng: tin goc (thread_id NULL) tien moc cua nhom
+// (conversation_members), tin trong thread tien moc cua RIENG thread do (thread_reads)
+// — doc thread khong lam mat so chua doc cua nhom va nguoc lai.
+func (s *Service) MarkRead(ctx context.Context, actorID, convID, messageID uuid.UUID) (ReadResult, error) {
 	if _, err := s.convs.EnsureMember(ctx, convID, actorID); err != nil {
-		return 0, err
+		return ReadResult{}, err
 	}
 	msg, err := s.store.Messages().GetByID(ctx, messageID)
 	if err != nil {
-		return 0, err
+		return ReadResult{}, err
 	}
 	if msg.ConversationID != convID {
-		return 0, apperr.Invalid("message_conversation_mismatch", "Tin nhan khong thuoc hoi thoai nay")
+		return ReadResult{}, apperr.Invalid("message_conversation_mismatch", "Tin nhan khong thuoc hoi thoai nay")
 	}
 
 	now := time.Now().UTC()
 	err = s.store.Tx().Do(ctx, func(ctx context.Context) error {
-		if err := s.store.Conversations().MarkRead(ctx, convID, actorID, messageID, msg.CreatedAt); err != nil {
+		if msg.ThreadID != nil {
+			err := s.store.Conversations().MarkThreadRead(ctx, domain.ThreadRead{
+				ThreadID: *msg.ThreadID, UserID: actorID, ConversationID: convID,
+				LastReadMessageID: &messageID, LastReadAt: msg.CreatedAt,
+			})
+			if err != nil {
+				return err
+			}
+		} else if err := s.store.Conversations().MarkRead(ctx, convID, actorID, messageID, msg.CreatedAt); err != nil {
 			return err
 		}
 		return s.store.Messages().UpsertReceipts(ctx, []domain.MessageReceipt{
@@ -468,25 +488,38 @@ func (s *Service) MarkRead(ctx context.Context, actorID, convID, messageID uuid.
 		})
 	})
 	if err != nil {
-		return 0, err
+		return ReadResult{}, err
 	}
 
 	recipients, err := s.convs.MemberUserIDs(ctx, convID)
 	if err != nil {
-		return 0, err
+		return ReadResult{}, err
 	}
 	s.hub.Publish(ctx, realtime.NewEvent(realtime.EventMessageRead, convID.String(), recipients, map[string]any{
 		"conversation_id": convID,
 		"message_id":      messageID,
+		"thread_root_id":  msg.ThreadID, // nil = doc trong nhom
 		"user_id":         actorID,
 		"seen_at":         now,
 	}))
 
+	if msg.ThreadID != nil {
+		counts, err := s.convs.ThreadUnreadCounts(ctx, actorID, []uuid.UUID{*msg.ThreadID})
+		if err != nil {
+			return ReadResult{}, err
+		}
+		c := counts[*msg.ThreadID]
+		return ReadResult{ThreadRootID: msg.ThreadID, UnreadCount: c.Unread, MentionCount: c.Mention}, nil
+	}
 	counts, err := s.store.Conversations().UnreadCounts(ctx, actorID, []uuid.UUID{convID})
 	if err != nil {
-		return 0, err
+		return ReadResult{}, err
 	}
-	return counts[convID], nil
+	mentions, err := s.convs.MentionCounts(ctx, actorID, []uuid.UUID{convID})
+	if err != nil {
+		return ReadResult{}, err
+	}
+	return ReadResult{UnreadCount: counts[convID], MentionCount: mentions[convID]}, nil
 }
 
 // Readers tra danh sach user da xem 1 tin nhan.

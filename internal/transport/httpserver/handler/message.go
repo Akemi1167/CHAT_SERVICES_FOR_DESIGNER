@@ -197,7 +197,11 @@ func (h *MessageHandler) MarkRead(c *fiber.Ctx) error {
 	if err != nil {
 		return httpresp.Fail(c, err)
 	}
-	return httpresp.OK(c, fiber.Map{"unread_count": unread})
+	return httpresp.OK(c, fiber.Map{
+		"unread_count":   unread.UnreadCount,
+		"mention_count":  unread.MentionCount,
+		"thread_root_id": unread.ThreadRootID, // null = so cua nhom; co gia tri = so cua thread do
+	})
 }
 
 // Replies tra cac tin nhan tra loi 1 tin nhan.

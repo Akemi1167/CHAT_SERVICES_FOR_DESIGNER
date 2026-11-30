@@ -279,7 +279,8 @@ messages = folder(
                  "khoảng ngày (`from_date`, `to_date` dạng YYYY-MM-DD)."),
         req("Đánh dấu đã đọc", "POST", "/api/v1/conversations/{{group_id}}/read",
             body={"message_id": "{{message_id}}"},
-            desc="Trả về `unread_count` còn lại. Mốc đã đọc chỉ tiến, không lùi.",
+            desc="Trả về `unread_count` / `mention_count` còn lại. Tin gốc → mốc của nhóm; tin trong thread → "
+                 "mốc riêng của thread đó (`thread_root_id` khác null). Mốc đã đọc chỉ tiến, không lùi.",
             tests=(OK, 'pm.test("co unread_count", () => pm.expect(pm.response.json().data).to.have.property("unread_count"));')),
         req("Ai đã xem tin này", "GET", "/api/v1/messages/{{message_id}}/readers",
             desc="Danh sách người đã đọc (bảng `message_receipts`)."),
@@ -563,7 +564,8 @@ cms_client = folder(
                  "nhóm đã ghim**) + `chatsPageInfo`, `notifications`, `unreadNotifications`.\n\n"
                  "Mỗi `groups[]` có thêm: `type` (`group` | `dm` = chat riêng với bot → ẩn ô nhập), "
                  "`avatarUrl` (avatar nhóm từ CMS, rỗng = chưa có), `unreadCount`, `mentionCount` "
-                 "(tin chưa đọc nhắc tới mình → dấu \"@\"), `canMentionAll` (hiện dòng `@all`), "
+                 "(chỉ tin **gốc**; tin chưa đọc nhắc tới mình → dấu \"@\"), `threadUnreadCount` / "
+                 "`threadMentionCount` (tổng mọi thread của nhóm, đếm riêng), `canMentionAll` (hiện dòng `@all`), "
                  "`pinned` / `pinnedAt`. `members[]` có `actorId`, `name`, `username`, `avatarUrl` — "
                  "dùng cho popup gợi ý khi gõ `@`.\n\n"
                  "Trang sau: `?chatCursor=<chatsPageInfo.nextCursor>` (xem request lazy load).",
@@ -643,7 +645,7 @@ cms_client = folder(
                  "Mỗi dòng: `type` (`group`|`thread`), `id`, `title`, `preview` (\"Người gửi: nội dung\"), "
                  "`lastActivityAt`, `lastMessage`, `group` (có `type`, `avatarUrl`). Nhóm thêm "
                  "`unreadCount`, `mentionCount`, `pinned`, `pinnedAt`; thread thêm `root`, `threadCount`, "
-                 "`replyCount`.\n\nNhóm đã ghim không có trong `chats` — chúng nằm ở `pinnedChats` của "
+                 "`replyCount`, `unreadCount`, `mentionCount` (riêng thread — không cộng vào dòng nhóm).\n\nNhóm đã ghim không có trong `chats` — chúng nằm ở `pinnedChats` của "
                  "`bootstrap` trang đầu.",
             auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
             tests=(OK, 'const el = pm.response.json().element;',
@@ -702,6 +704,45 @@ cms_client = folder(
         req("Đánh dấu đã đọc thông báo", "POST", "/api/client/v1/chat/notifications/read",
             body={"all": True},
             auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
+            tests=(OK,)),
+        req("Web Push · cấu hình", "GET", "/api/client/v1/chat/push/config",
+            auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
+            desc="`{enabled, publicKey}` — giống `bootstrap.push`. FE dùng `publicKey` làm "
+                 "`applicationServerKey` khi `pushManager.subscribe()`.\n\n"
+                 "`enabled = false` (server `WEBPUSH_ENABLED=false`) → ẩn nút \"Bật thông báo\". "
+                 "Xem docs/frontend.md#web-push.",
+            tests=(OK, 'pm.test("co enabled + publicKey", () => pm.expect(pm.response.json().element)'
+                       '.to.include.all.keys(["enabled","publicKey"]));')),
+        req("Web Push · đăng ký trình duyệt", "POST", "/api/client/v1/chat/push/subscribe",
+            body={"endpoint": "https://fcm.googleapis.com/fcm/send/<token-cua-trinh-duyet>",
+                  "expirationTime": None,
+                  "keys": {"p256dh": "<base64url 65 byte>", "auth": "<base64url 16 byte>"}},
+            auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
+            desc="Body = **nguyên** `PushSubscription.toJSON()` của trình duyệt — chỉ lấy được từ JS "
+                 "(`pushManager.subscribe`), nên request này chủ yếu để xem hình dạng. Thử thật: mở "
+                 "`/demo/push.html`.\n\nUpsert theo `endpoint`, gọi lặp lại mỗi lần mở app là đúng. "
+                 "Lỗi: `PUSH_DISABLED`, `INVALID_ENDPOINT`, `PUSH_HOST_NOT_ALLOWED` (chỉ FCM / Mozilla / "
+                 "Apple / WNS), `INVALID_PUSH_KEYS`.",
+            tests=('pm.test("200 (that) / 400 (body mau hoac chua bat push)",'
+                   ' () => pm.expect(pm.response.code).to.be.oneOf([200, 400]));',)),
+        req("Web Push · trình duyệt đã đăng ký", "GET", "/api/client/v1/chat/push/subscriptions",
+            auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
+            desc="Các trình duyệt đang nhận push của mình. Chỉ trả `host` (endpoint đầy đủ là bí mật), "
+                 "`userAgent`, `failureCount`, `lastError`, `lastSuccessAt`.",
+            tests=(OK, 'pm.test("subscriptions la mang", () => pm.expect('
+                       'pm.response.json().element.subscriptions).to.be.an("array"));')),
+        req("Web Push · gửi thử", "POST", "/api/client/v1/chat/push/test",
+            auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
+            desc="Gửi **ngay** 1 push thử tới mọi trình duyệt của mình (không qua hàng đợi), trả "
+                 "`{sent, total, results[{host, status, ok, removed, error}]}`. `status` 201 = push service "
+                 "đã nhận; 404/410 → đăng ký bị xoá (`removed: true`).",
+            tests=('pm.test("200 (bat) / 400 PUSH_DISABLED",'
+                   ' () => pm.expect(pm.response.code).to.be.oneOf([200, 400]));',)),
+        req("Web Push · huỷ đăng ký", "POST", "/api/client/v1/chat/push/unsubscribe",
+            body={"endpoint": "https://fcm.googleapis.com/fcm/send/<token-cua-trinh-duyet>"},
+            auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
+            desc="Gọi khi đăng xuất (**trước** khi xoá token) hoặc người dùng tắt thông báo. Chỉ gỡ được "
+                 "đăng ký của chính mình; không có cũng trả `{removed: 0}`.",
             tests=(OK,)),
     ],
 )
@@ -899,7 +940,8 @@ flow = folder(
                         'pm.response.json().element.messages.every(m => !m.threadRootId)).to.be.true);')),
         step("3.4", "Đánh dấu đã đọc", "POST", "/api/client/v1/chat/groups/{{group_id}}/read",
              body={"messageId": "{{message_id}}"}, auth=CMS_AUTH,
-             desc="Trả `unreadCount` mới. Realtime phát event `read` cho người khác trong nhóm.",
+             desc="Trả `unreadCount`, `mentionCount`, `threadRootId` (null = số của nhóm; `messageId` là tin "
+                  "trong thread → chỉ thread đó về 0). Realtime phát event `read` cho người khác trong nhóm.",
              tests=(OK,)),
 
         # ---- 4 · vong doi mot don ----
@@ -1554,7 +1596,8 @@ flow_fe = folder(
         step("3.4", "Đánh dấu đã đọc", "POST",
              "/api/client/v1/chat/groups/{{group_id}}/read",
              body={"messageId": "{{message_id}}"}, auth=CMS_AUTH,
-             desc="Gọi khi người dùng xem tới tin mới nhất. Trả `unreadCount` mới; người khác "
+             desc="Gọi khi người dùng xem tới tin mới nhất. Trả `unreadCount`, `mentionCount`, `threadRootId` "
+                  "(null = số của nhóm, có giá trị = số của thread đó); người khác "
                   "trong nhóm nhận event realtime `read` để cập nhật dấu đã xem.",
              tests=(OK,)),
         step("4.1", "Gửi form tạo đơn", "POST",

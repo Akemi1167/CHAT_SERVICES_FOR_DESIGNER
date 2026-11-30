@@ -16,6 +16,7 @@ import (
 	"github.com/abc-workspace/chat-service/internal/service/conversation"
 	"github.com/abc-workspace/chat-service/internal/service/message"
 	"github.com/abc-workspace/chat-service/internal/service/notification"
+	"github.com/abc-workspace/chat-service/internal/service/push"
 	"github.com/abc-workspace/chat-service/internal/transport/httpserver/clientview"
 	"github.com/abc-workspace/chat-service/internal/transport/httpserver/middleware"
 )
@@ -27,6 +28,7 @@ type Handler struct {
 	cards  *card.Service
 	notifs *notification.Service
 	sync   *cmssync.Service
+	push   *push.Service
 }
 
 func NewHandler(
@@ -36,8 +38,9 @@ func NewHandler(
 	cards *card.Service,
 	notifs *notification.Service,
 	sync *cmssync.Service,
+	pushSvc *push.Service,
 ) *Handler {
-	return &Handler{store: store, convs: convs, msgs: msgs, cards: cards, notifs: notifs, sync: sync}
+	return &Handler{store: store, convs: convs, msgs: msgs, cards: cards, notifs: notifs, sync: sync, push: pushSvc}
 }
 
 // Register gan route; router da di qua middleware auth.
@@ -55,6 +58,13 @@ func (h *Handler) Register(router fiber.Router) {
 	router.Post("/forms/:formId/submit", h.SubmitForm)
 	router.Get("/notifications", h.ListNotifications)
 	router.Post("/notifications/read", h.ReadNotifications)
+
+	// Web Push (xem push.go)
+	router.Get("/push/config", h.PushConfig)
+	router.Get("/push/subscriptions", h.ListPushSubscriptions)
+	router.Post("/push/subscribe", h.PushSubscribe)
+	router.Post("/push/unsubscribe", h.PushUnsubscribe)
+	router.Post("/push/test", h.PushTest)
 }
 
 // ---------------- me / bootstrap ----------------
@@ -72,7 +82,7 @@ func (h *Handler) Me(c *fiber.Ctx) error {
 //
 // Thanh ben kieu Lark (chats = nhom + thread tron chung) phan trang de FE lazy load:
 //
-//	GET /bootstrap                        me + groups + chats (trang dau) + notifications
+//	GET /bootstrap                        me + groups + chats (trang dau) + notifications + push
 //	GET /bootstrap?chatCursor=<cursor>    CHI trang chats tiep theo (khong tai lai nhom/thong bao)
 //	chatLimit=   so dong moi trang (mac dinh 20, toi da 100)
 //
@@ -131,6 +141,8 @@ func (h *Handler) Bootstrap(c *fiber.Ctx) error {
 		"chatsPageInfo":       chatsPage,
 		"notifications":       clientview.Notifications(notifs),
 		"unreadNotifications": unread,
+		// Web Push: FE dung publicKey lam applicationServerKey roi POST /push/subscribe.
+		"push": h.pushConfigView(),
 	})
 }
 
@@ -345,7 +357,12 @@ func (h *Handler) MarkRead(c *fiber.Ctx) error {
 	if err != nil {
 		return fail(c, err)
 	}
-	return ok(c, fiber.Map{"unreadCount": unread})
+	// threadRootId null = unreadCount/mentionCount cua nhom (tin goc); co gia tri = cua thread do.
+	return ok(c, fiber.Map{
+		"unreadCount":  unread.UnreadCount,
+		"mentionCount": unread.MentionCount,
+		"threadRootId": unread.ThreadRootID,
+	})
 }
 
 // Replies: phan hoi cua 1 tin nhan.
@@ -424,9 +441,13 @@ func (h *Handler) chatItem(it message.SidebarItem, me *domain.User) fiber.Map {
 		item["root"] = h.messageView(it.Root, me.ActorID)
 		item["threadCount"] = it.ThreadCount
 		item["replyCount"] = it.UserReplyCount
+		// unread RIENG cua thread (moc thread_reads), khong tinh vao dong group.
+		item["unreadCount"] = it.UnreadCount
+		item["mentionCount"] = it.MentionCount
 	} else {
 		item["id"] = it.Conversation.ID.String()
 		item["title"] = it.Conversation.Name
+		// unread CHI tin goc cua nhom; tin trong thread nam o dong thread tuong ung.
 		item["unreadCount"] = it.UnreadCount
 		item["mentionCount"] = it.MentionCount
 		item["pinned"] = it.PinnedAt != nil
@@ -630,13 +651,17 @@ func (h *Handler) groupView(c *fiber.Ctx, conv *domain.Conversation, me *domain.
 		"chatId": chatID,
 		"name":   conv.Name,
 		// type: "group" | "dm" (chat rieng voi bot — an o nhap tin, nut "Tao yeu cau").
-		"type":         conv.ClientType(),
-		"avatarUrl":    conv.AvatarURL,
-		"source":       conv.Source,
-		"unreadCount":  conv.UnreadCount,
-		"mentionCount": conv.MentionCount,
-		"pinned":       myMember != nil && myMember.PinnedAt != nil,
-		"pinnedAt":     pinnedAtOf(myMember),
+		"type":      conv.ClientType(),
+		"avatarUrl": conv.AvatarURL,
+		"source":    conv.Source,
+		// unreadCount/mentionCount: CHI tin goc cua nhom.
+		// threadUnreadCount/threadMentionCount: tong cua moi thread trong nhom (dem rieng).
+		"unreadCount":        conv.UnreadCount,
+		"mentionCount":       conv.MentionCount,
+		"threadUnreadCount":  conv.ThreadUnreadCount,
+		"threadMentionCount": conv.ThreadMentionCount,
+		"pinned":             myMember != nil && myMember.PinnedAt != nil,
+		"pinnedAt":           pinnedAtOf(myMember),
 		// FE chi hien dong "@all — Nhac ca nhom" khi true (server van kiem lai).
 		"canMentionAll": !conv.IsBotDM() && me.CanMentionAll(conv, myMember),
 		"cms":           map[string]any(conv.CMSInfo),

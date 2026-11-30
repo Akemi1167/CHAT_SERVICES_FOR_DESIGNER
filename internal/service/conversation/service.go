@@ -147,9 +147,15 @@ func (s *Service) List(ctx context.Context, actorID uuid.UUID, f repository.Conv
 	if err != nil {
 		return nil, paging.PageInfo{}, err
 	}
+	threads, err := s.ThreadUnreadByConversation(ctx, actorID, ids)
+	if err != nil {
+		return nil, paging.PageInfo{}, err
+	}
 	for i := range items {
 		items[i].UnreadCount = unread[items[i].ID]
 		items[i].MentionCount = mentions[items[i].ID]
+		items[i].ThreadUnreadCount = threads[items[i].ID].Unread
+		items[i].ThreadMentionCount = threads[items[i].ID].Mention
 	}
 	return items, info, nil
 }
@@ -164,6 +170,30 @@ func (s *Service) MentionCounts(ctx context.Context, actorID uuid.UUID, convIDs 
 		return nil, err
 	}
 	return s.store.Conversations().MentionCounts(ctx, actorID, me.MentionKey(), convIDs)
+}
+
+// ThreadUnreadCounts: unread + mention chua doc cua tung thread (khoa = id tin goc).
+func (s *Service) ThreadUnreadCounts(ctx context.Context, actorID uuid.UUID, rootIDs []uuid.UUID) (map[uuid.UUID]repository.UnreadCount, error) {
+	if len(rootIDs) == 0 {
+		return map[uuid.UUID]repository.UnreadCount{}, nil
+	}
+	me, err := s.store.Users().GetByID(ctx, actorID)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.Conversations().ThreadUnreadCounts(ctx, actorID, me.MentionKey(), rootIDs)
+}
+
+// ThreadUnreadByConversation: tong unread + mention cua moi thread trong tung nhom.
+func (s *Service) ThreadUnreadByConversation(ctx context.Context, actorID uuid.UUID, convIDs []uuid.UUID) (map[uuid.UUID]repository.UnreadCount, error) {
+	if len(convIDs) == 0 {
+		return map[uuid.UUID]repository.UnreadCount{}, nil
+	}
+	me, err := s.store.Users().GetByID(ctx, actorID)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.Conversations().ThreadUnreadByConversation(ctx, actorID, me.MentionKey(), convIDs)
 }
 
 // EnsureMember la "cong kiem soat quyen" dung chung cho message/bot service.
@@ -261,6 +291,12 @@ func (s *Service) decorate(ctx context.Context, actorID uuid.UUID, conv *domain.
 		return nil, err
 	}
 	conv.MentionCount = mentions[conv.ID]
+	threads, err := s.ThreadUnreadByConversation(ctx, actorID, []uuid.UUID{conv.ID})
+	if err != nil {
+		return nil, err
+	}
+	conv.ThreadUnreadCount = threads[conv.ID].Unread
+	conv.ThreadMentionCount = threads[conv.ID].Mention
 	return conv, nil
 }
 

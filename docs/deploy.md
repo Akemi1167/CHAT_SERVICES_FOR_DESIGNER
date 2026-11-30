@@ -6,6 +6,7 @@ Chạy service bằng Docker ở local, đưa lên server, và các bước bậ
 
 - [Docker](#docker)
 - [Chạy thật (production)](#chạy-thật-production)
+- [Web Push](#web-push)
 - [Cutover: bật tích hợp CMS](#cutover-bật-tích-hợp-cms)
 
 ---
@@ -273,7 +274,10 @@ config khong an toan cho prod:
 ```
 
 Và cảnh báo (vẫn chạy): `HTTP_ALLOW_ORIGINS=*`, `GRPC_REFLECTION=true`, `LOG_LEVEL=debug`,
-`POSTGRES_LOG_SQL=true`.
+`POSTGRES_LOG_SQL=true`, `WEBPUSH_SUBJECT` còn là `example.com`, `WEBPUSH_TTL=0`.
+
+Ở **mọi** môi trường (không chỉ prod), `WEBPUSH_ENABLED=true` mà thiếu `WEBPUSH_VAPID_*` /
+`WEBPUSH_SUBJECT`, hoặc cặp khoá không khớp nhau → không khởi động ([Web Push](#web-push)).
 
 ### 6. Vận hành
 
@@ -305,6 +309,9 @@ vào chính nó (mỗi `PRESENCE_HEARTBEAT`, mặc định 30s), và mọi bề 
 người dùng của nó tự chuyển `offline` sau 90 giây.
 
 Đổi `PRESENCE_HEARTBEAT` thì đổi `PRESENCE_TTL` theo, giữ tỉ lệ ít nhất 1:3.
+
+**Web Push khi chạy nhiều instance**: không cần Redis — instance tạo thông báo tự gửi push. Mọi instance
+phải dùng **cùng** cặp `WEBPUSH_VAPID_*` ([Web Push](#web-push) §4).
 
 **Redis phải có mật khẩu.** `REDIS_PASSWORD` dùng cho cả hai phía: compose truyền vào
 `redis-server --requirepass`, và app dùng để kết nối. Prod bắt buộc — thiếu biến thì
@@ -344,6 +351,92 @@ Mật khẩu là lớp thứ hai, phòng khi có container khác bị chiếm tr
 - [ ] TLS + reverse proxy đã cấu hình WebSocket; firewall chỉ mở 22/80/443.
 - [ ] Đã chạy migration (`make prod-up` tự chạy) và `curl /readyz` trả 200.
 - [ ] Có cron backup database và đã thử khôi phục một lần.
+- [ ] Nếu bật Web Push: cặp VAPID **riêng** của prod (`make vapid`), `WEBPUSH_SUBJECT` là email thật, server ra được 443 tới các push service, đã thử `POST /api/client/v1/chat/push/test` từ một trình duyệt thật ([Web Push](#web-push)).
+
+---
+
+## Web Push
+
+Đẩy thông báo ra hệ điều hành (kể cả khi người dùng đã đóng tab). Tắt mặc định; bật được độc lập
+với CMS. Cách hoạt động: [backend.md → Web Push](backend.md#web-push); phía FE:
+[frontend.md → Web Push](frontend.md#web-push).
+
+### 1. Sinh khoá VAPID — mỗi môi trường một cặp
+
+```bash
+make vapid
+# WEBPUSH_ENABLED=true
+# WEBPUSH_VAPID_PUBLIC_KEY=BK7zFn1J…      (65 byte, base64url — FE nhận qua bootstrap.push.publicKey)
+# WEBPUSH_VAPID_PRIVATE_KEY=…             (BÍ MẬT — như JWT_SECRET)
+# WEBPUSH_SUBJECT=mailto:ops@example.com
+```
+
+Dán vào `.env` (prod compose đọc `env_file: .env`), **sửa `WEBPUSH_SUBJECT`** thành email / URL thật của
+đội vận hành (push service liên hệ khi có sự cố; để `example.com` thì `WarnProd` cảnh báo), rồi
+`make prod-up` (migration `000013` tạo bảng `push_subscriptions`).
+
+Khởi động sẽ **dừng** nếu bật mà thiếu khoá / thiếu subject, hoặc private key không khớp public key:
+
+```
+config: thieu bien moi truong bat buoc: WEBPUSH_VAPID_PUBLIC_KEY + WEBPUSH_VAPID_PRIVATE_KEY (...)
+webpush: WEBPUSH_VAPID_PRIVATE_KEY khong khop WEBPUSH_VAPID_PUBLIC_KEY
+```
+
+Log lúc chạy đúng: `web push bat` và `web push worker chay` (`make prod-logs | grep -i "web push"`).
+
+### 2. Mạng
+
+Server phải **gọi ra** được HTTPS 443 tới push service của các trình duyệt (đây cũng là danh sách
+mặc định của `WEBPUSH_ALLOWED_HOSTS`):
+
+| Trình duyệt | Host |
+|---|---|
+| Chrome, Edge (mới), Opera, Android | `fcm.googleapis.com` |
+| Firefox | `*.push.services.mozilla.com` |
+| Safari (macOS, iOS PWA) | `*.push.apple.com` |
+| Edge cũ / Windows | `*.notify.windows.com` |
+
+Không cần mở cổng vào nào mới. FE phải chạy trên **HTTPS** (service worker không chạy trên http trừ
+`localhost`), và `sw.js` nằm trên **domain của FE**.
+
+### 3. Đổi / mất khoá
+
+Mọi đăng ký trên trình duyệt gắn với public key lúc đăng ký. Đổi cặp khoá thì:
+
+1. Push service từ chối push ký bằng khoá mới cho các đăng ký cũ (thường `403`) → server đếm lỗi và
+   xoá sau `WEBPUSH_MAX_FAILURES` lần.
+2. Người dùng mở lại app → `ChatPush.sync()` thấy key khác → huỷ đăng ký cũ, tạo mới. **Ai không mở app thì
+   không nhận push** cho tới khi mở.
+
+Nên chỉ đổi khi khoá bị lộ. Giữ private key cùng chỗ với các bí mật khác; mất khoá = buộc phải đổi.
+
+### 4. Nhiều instance
+
+Không cần thêm gì: instance nào tạo thông báo thì instance đó gửi (không trùng). **Mọi instance dùng cùng
+cặp khoá.** Hàng đợi nằm trong RAM từng instance — deploy / restart lúc đang có push chưa gửi thì phần đó
+mất (thông báo vẫn còn trong chuông).
+
+### 5. Theo dõi
+
+```bash
+make dblog Q=webpush                 # log worker: "gui web push that bai", "da xoa dang ky push", "hang doi web push day"
+```
+
+```sql
+-- số trình duyệt đang nhận push, và các đăng ký đang lỗi
+SELECT count(*) FROM push_subscriptions;
+SELECT split_part(endpoint, '/', 3) AS host, failure_count, last_error, last_success_at
+  FROM push_subscriptions WHERE failure_count > 0 ORDER BY failure_count DESC;
+```
+
+| Dấu hiệu | Ý nghĩa / làm gì |
+|---|---|
+| Nhiều `hang doi web push day` | thông báo tới nhanh hơn tốc độ gửi → tăng `WEBPUSH_WORKERS` / `WEBPUSH_QUEUE_SIZE` |
+| Hàng loạt `403` | VAPID key không khớp đăng ký (vừa đổi khoá, hoặc staging / prod dùng lẫn khoá) |
+| Hàng loạt lỗi mạng / timeout | server không ra được Internet tới các host ở §2 |
+| `413` | payload quá lớn — không nên xảy ra (server tự rút gọn), báo dev |
+
+Tắt khẩn cấp: `WEBPUSH_ENABLED=false` rồi khởi động lại. Đăng ký vẫn giữ trong DB, bật lại là chạy tiếp.
 
 ---
 

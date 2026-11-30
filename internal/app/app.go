@@ -34,8 +34,11 @@ import (
 	"github.com/abc-workspace/chat-service/internal/service/notification"
 	"github.com/abc-workspace/chat-service/internal/service/outbox"
 	"github.com/abc-workspace/chat-service/internal/service/presence"
+	"github.com/abc-workspace/chat-service/internal/service/push"
 	"github.com/abc-workspace/chat-service/internal/transport/grpcserver"
 	"github.com/abc-workspace/chat-service/internal/transport/httpserver"
+	"github.com/abc-workspace/chat-service/internal/transport/httpserver/clientview"
+	"github.com/abc-workspace/chat-service/internal/webpush"
 	"github.com/google/uuid"
 )
 
@@ -53,6 +56,7 @@ type App struct {
 
 	logFile  io.Closer // file LOG_FILE (noop khi khong ghi file)
 	presence *presence.Service
+	push     *push.Service // Web Push (worker chi chay khi WEBPUSH_ENABLED=true)
 }
 
 func New(cfg *config.Config) (*App, error) {
@@ -151,6 +155,30 @@ func New(cfg *config.Config) (*App, error) {
 	notifSvc := notification.New(store, hub)
 	// Nhac ten @ trong tin nhan -> thong bao "X nhac den ban trong ..." (Chat tu gui).
 	msgSvc.SetNotifier(notifSvc)
+
+	// Web Push: moi thong bao (CMS gui hoac nhac ten) -> push toi trinh duyet da dang ky.
+	// Payload dung chung clientview.Notification voi frame WS `notification`.
+	var pushSender push.Sender
+	if cfg.WebPush.Enabled {
+		wpClient, err := webpush.New(webpush.Config{
+			PublicKey: cfg.WebPush.PublicKey, PrivateKey: cfg.WebPush.PrivateKey,
+			Subject: cfg.WebPush.Subject, TTL: cfg.WebPush.TTL,
+			Urgency: cfg.WebPush.Urgency, Timeout: cfg.WebPush.Timeout,
+		})
+		if err != nil {
+			return nil, err
+		}
+		pushSender = wpClient
+		slog.Info("web push bat", "subject", cfg.WebPush.Subject, "allowed_hosts", cfg.WebPush.AllowedHosts)
+	}
+	pushSvc := push.New(store, pushSender, clientview.Notification, push.Options{
+		Title: cfg.WebPush.Title, Workers: cfg.WebPush.Workers, QueueSize: cfg.WebPush.QueueSize,
+		MaxPerUser: cfg.WebPush.MaxPerUser, MaxFailures: cfg.WebPush.MaxFailures,
+		AllowedHosts: cfg.WebPush.AllowedHosts,
+	})
+	if pushSvc.Enabled() {
+		notifSvc.SetPusher(pushSvc)
+	}
 	// Nguong "online da cu" dung chung cho moi cho tra presence ra ngoai.
 	domain.SetPresenceTTL(cfg.Presence.TTL)
 	presenceSvc := presence.New(store, hub)
@@ -184,6 +212,7 @@ func New(cfg *config.Config) (*App, error) {
 		Notifications: notifSvc,
 		Presence:      presenceSvc,
 		CMSSync:       syncSvc,
+		Push:          pushSvc,
 		DBLogs:        dblog.NewReader(db),
 		Ready: func(ctx context.Context) error {
 			sqlDB, err := db.DB()
@@ -205,6 +234,7 @@ func New(cfg *config.Config) (*App, error) {
 		http: httpSrv, grpc: grpcSrv,
 		cmsSync: syncSvc, outbox: outboxSvc, dbLog: dbLog,
 		presence: presenceSvc,
+		push:     pushSvc,
 		logFile:  logFile,
 	}, nil
 }
@@ -239,6 +269,8 @@ func (a *App) Run() error {
 		g.Go(func() error { return a.cmsSync.RunProfileSync(gctx, a.cfg.CMS.UserSyncInterval) })
 		g.Go(func() error { return a.outbox.Run(gctx) })
 	}
+	// Web Push: worker gui push cho thong bao moi (no-op khi WEBPUSH_ENABLED=false).
+	g.Go(func() error { return a.push.Run(gctx) })
 	g.Go(func() error { return a.http.Start() })
 	g.Go(func() error { return a.grpc.Start() })
 

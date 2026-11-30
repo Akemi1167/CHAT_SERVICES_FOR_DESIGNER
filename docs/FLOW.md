@@ -60,7 +60,7 @@ rồi dùng **chính token đó** gọi Chat. Chat xác thực bằng JWKS của
 | | Nguồn sự thật |
 |---|---|
 | **CMS** | tài khoản · nhóm + thành viên · **đơn/task** · nội dung card · tổ (team) |
-| **Chat** | `actorId` · tin nhắn · `cardVersion` · trạng thái đã đọc · presence · thông báo |
+| **Chat** | `actorId` · tin nhắn · `cardVersion` · trạng thái đã đọc · presence · thông báo · đăng ký Web Push |
 
 Nghĩa là: **Chat không tạo đơn, không hiểu nghiệp vụ đơn.** Chat lưu card và chuyển event.
 
@@ -156,7 +156,7 @@ Có **bốn** danh mục khác nhau, hay bị lẫn vào nhau.
 | `ping` | — | `pong` |
 | `presence.list` | `conversationId` (tuỳ chọn) | có — danh sách ai đang online |
 | `message.send` | `conversationId`, `text`, `type`, `threadRootId`, `replyToId`, `attachments[]`, `clientMsgId` | có |
-| `message.read` | `conversationId`, `messageId` | có (`unread_count`) |
+| `message.read` | `conversationId`, `messageId` (tin trong thread → đọc riêng thread đó) | có (`unread_count`, `mention_count`, `thread_root_id`) |
 | `message.delete` | `messageId` | có (`deleted`) |
 | `typing` | `conversationId`, `typing` | **không** |
 | `template.send` | `conversationId`, `bot_slug`, `template_code`, `payload`, `clientMsgId` | có |
@@ -285,7 +285,7 @@ Tám event phát theo nhóm/người (envelope `{type, eventId, conversationId, 
 |---|---|---|
 | `message` | tin mới **hoặc** tin/card được cập nhật | cả tin nhắn (FE **upsert theo `id`**). Có `threadRootId` → tin trong thread: không chèn vào khung chính, tăng `threadCount` tin gốc ([Luồng D](#thread-gom-vào-một-tin-gốc)) |
 | `message.deleted` | ai đó xoá tin | `conversationId`, `messageId` |
-| `read` | ai đó đánh dấu đã đọc | `conversationId`, `userId`, `messageId`, `seenAt` |
+| `read` | ai đó đánh dấu đã đọc | `conversationId`, `userId`, `messageId`, `threadRootId` (null = trong nhóm), `seenAt` |
 | `typing` | ai đó đang nhập | `conversationId`, `userId`, `typing` |
 | `presence` | người chung nhóm đổi trạng thái | `actorId`, `presence`, `online`, `reason` |
 | `notification` | có thông báo cho mình | `id`, `text`, `read`, `createdAt`, `messageId`, `conversationId`, `groupId`, `threadRootId` (chỉ có khi tin nằm trong thread) |
@@ -407,12 +407,15 @@ FE ──1──► CMS   POST /api/client/v1/workspace/auth/login {identifier, 
    ◄─────       {accessToken, refreshToken, user}
 
 FE ──2──► CHAT  GET /api/client/v1/chat/bootstrap        Bearer <accessToken>
-   ◄─────       {me, groups[], chats[], chatsPageInfo, notifications[], unreadNotifications}
+   ◄─────       {me, groups[], chats[], chatsPageInfo, notifications[], unreadNotifications, push}
                  (lần đầu Chat tự: kiểm token qua JWKS → tạo actor
                   → GET /workspace/users?ids= lấy hồ sơ từ CMS)
 
 FE ──3──► CHAT  ws://…/api/client/v1/chat/ws?token=<accessToken>
    ◄─────       {"type":"ready","payload":{userId, actorId, name, role, connId, serverNow}}
+
+FE ──4──► CHAT  POST /api/client/v1/chat/push/subscribe  {endpoint, keys:{p256dh, auth}}
+                 (chỉ khi push.enabled và người dùng ĐÃ cho phép thông báo — Luồng I)
 ```
 
 Chat **không có** bước 1 — không login, không phát token.
@@ -426,11 +429,12 @@ Trả về gì:
 | Khoá | Dùng để |
 |---|---|
 | `me` | `actorId`, `name`, `avatarUrl`, `role`, `profile.webTeams` |
-| `groups[]` | vẽ sidebar: `id`, `chatId`, `name`, `unreadCount`, `members[]`, `cms.teams[]` |
+| `groups[]` | tra cứu nhóm: `id`, `chatId`, `name`, `unreadCount` (tin gốc), `threadUnreadCount`, `members[]`, `cms.teams[]` |
 | `pinnedChats[]` | nhóm **mình đã ghim**, ghim gần nhất trên cùng — vẽ trên đầu thanh bên. Ghim / bỏ ghim: `POST /api/client/v1/chat/groups/:id/pin` `{"pinned": true\|false}` (riêng từng người) |
 | `chats[]` + `chatsPageInfo` | **vẽ thanh bên** kiểu Lark: nhóm + thread trộn chung, 20 dòng đầu (không gồm nhóm đã ghim). Cuộn xuống: `bootstrap?chatCursor=<nextCursor>` ([Luồng D](#thanh-bên-kiểu-lark--chats-trong-bootstrap)) |
 | `notifications[]` | 30 thông báo mới nhất |
 | `unreadNotifications` | số cho badge |
+| `push` | `{enabled, publicKey}` — bật Web Push ([Luồng I](#luồng-i--thông-báo)) |
 
 **Một request là đủ để vẽ xong sidebar** — đừng gọi từng nhóm.
 
@@ -588,7 +592,8 @@ GET /bootstrap?chatCursor=<nextCursor>      → CHỈ {chats, chatsPageInfo} (kh
       "root": { …tin gốc, card đã lọc visibleTo… },
       "lastMessage": { …tin mới nhất trong thread… },
       "threadCount": 2,          // mọi tin trong thread
-      "replyCount": 0 },         // chỉ tin người dùng → 0 = "Chưa có phản hồi"
+      "replyCount": 0,           // chỉ tin người dùng → 0 = "Chưa có phản hồi"
+      "unreadCount": 1, "mentionCount": 0 },  // RIÊNG thread này (mốc đọc của thread)
     { "type": "group",
       "id": "4075d650-…",
       "title": "TEAM TEST 222",
@@ -610,9 +615,16 @@ GET /bootstrap?chatCursor=<nextCursor>      → CHỈ {chats, chatsPageInfo} (kh
 
 | Event `message` | Thanh bên |
 |---|---|
-| có `threadRootId` | dòng `thread` có `id = threadRootId` lên đầu, cập nhật `preview`/`lastMessage`, `threadCount` +1 (`replyCount` +1 nếu `senderType = "user"`). Chưa có trong danh sách → gọi lại `bootstrap` |
+| có `threadRootId` | dòng `thread` có `id = threadRootId` lên đầu, cập nhật `preview`/`lastMessage`, `threadCount` +1 (`replyCount` +1 nếu `senderType = "user"`), `unreadCount` +1 nếu không phải tin của mình (**không** cộng vào dòng `group`; `groups[].threadUnreadCount` +1). Chưa có trong danh sách → gọi lại `bootstrap` |
 | không có `threadRootId`, có `card` | dòng `group` lên đầu **và** thêm dòng `thread` mới (card mở thread) |
 | không có `threadRootId` | dòng `group` có `id = conversationId` lên đầu, cập nhật `preview`, `unreadCount` +1 nếu không phải tin của mình |
+
+**Unread nhóm và thread đếm riêng.** `unreadCount` của dòng `group` (và `groups[]`) chỉ tính
+tin **gốc**; tin trong thread tính vào `unreadCount` của dòng `thread` tương ứng. `groups[]` có thêm
+`threadUnreadCount` / `threadMentionCount` = tổng của mọi thread trong nhóm (để hiện chấm phụ khi
+dòng thread chưa tải tới). Mở thread → `POST /groups/{group.id}/read` với `messageId` = **tin mới
+nhất trong thread** → chỉ thread đó về 0 (nhóm giữ nguyên); mở nhóm thì ngược lại. Response
+`{unreadCount, mentionCount, threadRootId}` — `threadRootId` khác null nghĩa là số của thread.
 
 Chỉ có **mã đơn** (từ thông báo, link) mà chưa có id tin gốc: `GET /api/client/v1/chat/cards/{code}`
 trả card + `links` (Drive) + thread đã tách `activity` (bot/hệ thống) / `discussion` (người dùng) —
@@ -983,6 +995,47 @@ cuộn trong timeline nhóm. `groupId` (chatId của CMS) vắng mặt với nh�
 
 `element.unread` là **tổng** số chưa đọc — dùng cho badge, **không đổi** theo filter `unread=true`.
 
+### Hai kênh đưa thông báo tới người dùng
+
+Mỗi thông báo (CMS tạo ở trên, hoặc Chat tự tạo khi nhắc tên `@`) đi **hai đường cùng lúc**:
+
+```
+CMS POST /bot/v1/notifications ─┐
+Nhắc tên @ trong tin nhắn ──────┴─► Chat: INSERT notifications
+                                      ├─► WS frame "notification"       tab đang mở → toast + chuông
+                                      └─► Web Push (bất đồng bộ) ─► FCM / Mozilla / Apple
+                                              ─► service worker ─► thông báo hệ điều hành
+                                                 (kể cả khi đã đóng tab)
+```
+
+| | WebSocket `notification` | Web Push |
+|---|---|---|
+| Cần gì | tab đang mở, WS đang nối | người dùng đã bấm "Bật thông báo" một lần trên trình duyệt đó |
+| Ai bật | luôn có | server `WEBPUSH_ENABLED=true` + FE gọi `POST /push/subscribe` |
+| Dữ liệu | object thông báo ở trên | `{title, body, tag, unreadNotifications, notification: <object ở trên>}` |
+| Đảm bảo | at-most-once (mất WS thì gọi lại `GET /notifications`) | at-most-once, push service giữ tối đa `WEBPUSH_TTL` khi máy offline |
+
+**CMS không phải làm gì thêm** — mọi `POST /bot/v1/notifications` tự có push. Tin nhắn thường
+**không** có push.
+
+Bật push từ FE (một lần trên mỗi trình duyệt, phải từ một cú bấm của người dùng):
+
+```bash
+# 1. Server có bật không + public key
+curl -s "$BASE/api/client/v1/chat/push/config" -H "Authorization: Bearer $TOK"
+# → {"element":{"enabled":true,"publicKey":"BK7zFn1J…"}}
+
+# 2. Đăng ký: chỉ làm được trong trình duyệt (pushManager.subscribe) — dùng trang thử:
+#    http://localhost:8080/demo/push.html  → dán token → "Bật thông báo"
+
+# 3. Gửi thử tới mọi trình duyệt của mình
+curl -s -X POST "$BASE/api/client/v1/chat/push/test" -H "Authorization: Bearer $TOK"
+# → {"element":{"sent":1,"total":1,"results":[{"host":"fcm.googleapis.com","status":201,"ok":true,…}]}}
+```
+
+Chi tiết FE (service worker mẫu, payload, đăng xuất): [frontend.md → Web Push](frontend.md#web-push).
+Phía server (worker, retry, dọn đăng ký chết): [backend.md → Web Push](backend.md#web-push).
+
 ---
 
 ## Luồng J — Chat riêng với bot & avatar nhóm
@@ -1099,6 +1152,8 @@ báo hiện ra theo thời gian thực.
 | 400 | `cms_disabled` | Chat chạy không có CMS | `CMS_ENABLED=true` |
 | 400 | `empty_message` | không có `text` và `attachments` | — |
 | 404 | `conversation_not_found` | sai id nhóm | — |
+| 400 | `PUSH_DISABLED` | server chưa bật Web Push | ẩn nút "Bật thông báo" khi `bootstrap.push.enabled = false` |
+| 400 | `PUSH_HOST_NOT_ALLOWED` / `INVALID_ENDPOINT` / `INVALID_PUSH_KEYS` | `POST /push/subscribe` với subscription lạ | gửi **nguyên** `subscription.toJSON()` của trình duyệt |
 | 500 | `cms_unreachable` | CMS không trả lời | **lỗi ở CMS hoặc mạng**, không phải Chat |
 | 200 | `ok:true` + `toast.type:"error"` | **CMS từ chối nghiệp vụ** | hiện toast, giữ form |
 
@@ -1137,6 +1192,7 @@ Lỗi là JSON phẳng `{"code", "message", "retryable"}`.
 | Chiều | Local | Vì sao |
 |---|---|---|
 | Chat → CMS (`form.submit`, `card.action`, `message.created`) | **chạy** | máy bạn gọi ra Internet được |
+| Web Push (Chat → FCM / Mozilla / Apple) | **chạy** | cũng là gọi ra Internet; trang phải mở bằng `localhost` hoặc `https` |
 | CMS → Chat (`POST /bot/v1/messages`…) | **không** | CMS ở Internet không thấy `localhost` của bạn |
 
 Nên ở local: gửi form **thành công** nhưng **card không hiện trong nhóm** — vì bước CMS gọi ngược

@@ -84,3 +84,17 @@ type MessageReceipt struct {
 }
 
 func (MessageReceipt) TableName() string { return "message_receipts" }
+
+// ThreadRead: moc "da doc" cua 1 user trong 1 thread (ThreadID = id tin goc).
+// Tach khoi conversation_members.last_read_at (chi tinh tin goc cua nhom) de
+// unread nhom va unread thread khong lan vao nhau.
+type ThreadRead struct {
+	ThreadID          uuid.UUID  `gorm:"type:uuid;primaryKey" json:"thread_id"`
+	UserID            uuid.UUID  `gorm:"type:uuid;primaryKey" json:"user_id"`
+	ConversationID    uuid.UUID  `gorm:"type:uuid;not null" json:"conversation_id"`
+	LastReadMessageID *uuid.UUID `gorm:"type:uuid" json:"last_read_message_id,omitempty"`
+	LastReadAt        time.Time  `gorm:"not null" json:"last_read_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+func (ThreadRead) TableName() string { return "thread_reads" }

@@ -188,7 +188,8 @@ type unreadRow struct {
 	Cnt            int64
 }
 
-// UnreadCounts dem tin nhan chua doc cho tung conversation (bo qua tin cua chinh minh).
+// UnreadCounts dem tin GOC chua doc cho tung conversation (bo qua tin cua chinh minh).
+// Tin trong thread (thread_id NOT NULL) khong tinh o day — xem ThreadUnreadCounts.
 func (r *ConversationRepo) UnreadCounts(ctx context.Context, userID uuid.UUID, convIDs []uuid.UUID) (map[uuid.UUID]int64, error) {
 	result := make(map[uuid.UUID]int64, len(convIDs))
 	if len(convIDs) == 0 {
@@ -201,6 +202,7 @@ func (r *ConversationRepo) UnreadCounts(ctx context.Context, userID uuid.UUID, c
 		JOIN conversation_members cm
 		  ON cm.conversation_id = m.conversation_id AND cm.user_id = ? AND cm.left_at IS NULL
 		WHERE m.conversation_id IN ?
+		  AND m.thread_id IS NULL
 		  AND m.deleted_at IS NULL
 		  AND (cm.last_read_at IS NULL OR m.created_at > cm.last_read_at)
 		  AND (m.sender_id IS NULL OR m.sender_id <> ?)
@@ -245,6 +247,7 @@ func (r *ConversationRepo) MentionCounts(ctx context.Context, userID uuid.UUID, 
 		JOIN conversation_members cm
 		  ON cm.conversation_id = m.conversation_id AND cm.user_id = ? AND cm.left_at IS NULL
 		WHERE m.conversation_id IN ?
+		  AND m.thread_id IS NULL
 		  AND m.deleted_at IS NULL
 		  AND m.mentions IS NOT NULL
 		  AND m.mentions @> ?::jsonb
@@ -258,6 +261,80 @@ func (r *ConversationRepo) MentionCounts(ctx context.Context, userID uuid.UUID, 
 		result[row.ConversationID] = row.Cnt
 	}
 	return result, nil
+}
+
+// MarkThreadRead upsert moc doc cua thread, chi tien len (khong lui khi doc tin cu hon).
+func (r *ConversationRepo) MarkThreadRead(ctx context.Context, tr domain.ThreadRead) error {
+	err := r.db(ctx).Exec(`
+		INSERT INTO thread_reads (thread_id, user_id, conversation_id, last_read_message_id, last_read_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, now())
+		ON CONFLICT (thread_id, user_id) DO UPDATE
+		   SET last_read_message_id = EXCLUDED.last_read_message_id,
+		       last_read_at         = EXCLUDED.last_read_at,
+		       updated_at           = now()
+		 WHERE thread_reads.last_read_at < EXCLUDED.last_read_at`,
+		tr.ThreadID, tr.UserID, tr.ConversationID, tr.LastReadMessageID, tr.LastReadAt).Error
+	return wrap(err, "conversation.markThreadRead")
+}
+
+type threadUnreadRow struct {
+	KeyID   uuid.UUID
+	Unread  int64
+	Mention int64
+}
+
+// threadUnread dem tin chua doc trong thread, gom theo thread_id hoac conversation_id.
+// "Chua doc" = sau moc thread_reads cua minh (chua co moc = chua mo thread -> moi tin),
+// khong tinh tin cua chinh minh; chi trong nhom minh con la thanh vien.
+func (r *ConversationRepo) threadUnread(ctx context.Context, op string, byConversation bool,
+	userID uuid.UUID, mentionKey string, ids []uuid.UUID) (map[uuid.UUID]repository.UnreadCount, error) {
+	result := make(map[uuid.UUID]repository.UnreadCount, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	keyCol, filter := "m.thread_id", "m.thread_id IN @ids"
+	if byConversation {
+		keyCol, filter = "m.conversation_id", "m.conversation_id IN @ids AND m.thread_id IS NOT NULL"
+	}
+	needle := "null"
+	if mentionKey != "" {
+		b, err := json.Marshal([]string{mentionKey})
+		if err != nil {
+			return nil, wrap(err, op)
+		}
+		needle = string(b)
+	}
+	var rows []threadUnreadRow
+	err := r.db(ctx).Raw(`
+		SELECT `+keyCol+` AS key_id,
+		       COUNT(*) AS unread,
+		       COUNT(*) FILTER (WHERE m.mentions IS NOT NULL AND m.mentions @> CAST(@needle AS jsonb)) AS mention
+		FROM messages m
+		JOIN conversation_members cm
+		  ON cm.conversation_id = m.conversation_id AND cm.user_id = @uid AND cm.left_at IS NULL
+		LEFT JOIN thread_reads tr
+		  ON tr.thread_id = m.thread_id AND tr.user_id = @uid
+		WHERE `+filter+`
+		  AND m.deleted_at IS NULL
+		  AND (tr.last_read_at IS NULL OR m.created_at > tr.last_read_at)
+		  AND (m.sender_id IS NULL OR m.sender_id <> @uid)
+		GROUP BY `+keyCol,
+		map[string]any{"uid": userID, "ids": ids, "needle": needle}).Scan(&rows).Error
+	if err != nil {
+		return nil, wrap(err, op)
+	}
+	for _, row := range rows {
+		result[row.KeyID] = repository.UnreadCount{Unread: row.Unread, Mention: row.Mention}
+	}
+	return result, nil
+}
+
+func (r *ConversationRepo) ThreadUnreadCounts(ctx context.Context, userID uuid.UUID, mentionKey string, rootIDs []uuid.UUID) (map[uuid.UUID]repository.UnreadCount, error) {
+	return r.threadUnread(ctx, "conversation.threadUnreadCounts", false, userID, mentionKey, rootIDs)
+}
+
+func (r *ConversationRepo) ThreadUnreadByConversation(ctx context.Context, userID uuid.UUID, mentionKey string, convIDs []uuid.UUID) (map[uuid.UUID]repository.UnreadCount, error) {
+	return r.threadUnread(ctx, "conversation.threadUnreadByConversation", true, userID, mentionKey, convIDs)
 }
 
 // ListPeerUserIDs: nhung nguoi chung it nhat 1 hoi thoai dang hieu luc voi user nay

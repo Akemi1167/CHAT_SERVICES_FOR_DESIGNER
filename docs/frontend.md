@@ -12,6 +12,7 @@ Chi tiết từng endpoint → [backend.md](backend.md)
 
 - [Hợp đồng FE](#hợp-đồng-fe)
 - [Giao thức WebSocket](#giao-thức-websocket)
+- [Web Push](#web-push) — thông báo ra hệ điều hành, kể cả khi đã đóng tab
 - [Thứ tự gọi API theo từng tình huống](#thứ-tự-gọi-api-theo-từng-tình-huống)
 - [Giao diện mẫu chạy thật](#giao-diện-mẫu-chạy-thật)
 
@@ -277,7 +278,8 @@ POST /api/client/v1/chat/groups/:id/pin        {"pinned": false}  → bỏ ghim
       "root": { …tin gốc, card đã lọc visibleTo… },
       "lastMessage": { …tin mới nhất trong thread… },
       "threadCount": 2,          // mọi tin trong thread
-      "replyCount": 0 },         // chỉ tin người dùng → 0 = "Chưa có phản hồi"
+      "replyCount": 0,           // chỉ tin người dùng → 0 = "Chưa có phản hồi"
+      "unreadCount": 1, "mentionCount": 0 },  // RIÊNG thread này (mốc đọc của thread)
     { "type": "group",
       "id": "4075d650-…",
       "title": "TEAM TEST 222",
@@ -300,9 +302,16 @@ POST /api/client/v1/chat/groups/:id/pin        {"pinned": false}  → bỏ ghim
 
 | Event `message` | Thanh bên |
 |---|---|
-| có `threadRootId` | dòng `thread` có `id = threadRootId` lên đầu, cập nhật `preview`/`lastMessage`, `threadCount` +1 (`replyCount` +1 nếu `senderType = "user"`). Chưa có trong danh sách → gọi lại `bootstrap` |
+| có `threadRootId` | dòng `thread` có `id = threadRootId` lên đầu, cập nhật `preview`/`lastMessage`, `threadCount` +1 (`replyCount` +1 nếu `senderType = "user"`), `unreadCount` +1 nếu không phải tin của mình (**không** cộng vào dòng `group`; `groups[].threadUnreadCount` +1). Chưa có trong danh sách → gọi lại `bootstrap` |
 | không có `threadRootId`, có `card` | dòng `group` lên đầu **và** thêm dòng `thread` mới (card mở thread) |
 | không có `threadRootId` | dòng `group` có `id = conversationId` lên đầu, cập nhật `preview`, `unreadCount` +1 nếu không phải tin của mình |
+
+**Unread nhóm và thread đếm riêng.** `unreadCount` của dòng `group` (và `groups[]`) chỉ tính
+tin **gốc**; tin trong thread tính vào `unreadCount` của dòng `thread` tương ứng. `groups[]` có thêm
+`threadUnreadCount` / `threadMentionCount` = tổng của mọi thread trong nhóm. Mở thread →
+`POST /groups/{group.id}/read` với `messageId` = **tin mới nhất trong thread** → chỉ thread đó về 0
+(nhóm giữ nguyên); mở nhóm thì ngược lại. Response `{unreadCount, mentionCount, threadRootId}` —
+`threadRootId` khác null nghĩa là số của thread.
 
 #### Panel chi tiết một đơn theo mã — `GET /api/client/v1/chat/cards/:code`
 
@@ -435,8 +444,8 @@ thì vẫn có `actorId`, các field khác rỗng. Có cả ở card CMS gửi k
 làm, TL, Trợ lý — xem phần tử `{"type":"mentions"}` đầu card); Chat không gửi thêm thông báo cho
 card vì CMS đã gửi.
 
-**Danh sách nhóm**: `groups[]` và dòng `group` trong `chats` có `mentionCount` = số tin **chưa đọc**
-nhắc tới mình → hiện dấu "@" cạnh `unreadCount`. Về 0 khi gọi `POST …/groups/:id/read` tới tin mới
+**Danh sách nhóm**: `groups[]` và dòng `group` trong `chats` có `mentionCount` = số tin **gốc chưa đọc**
+nhắc tới mình (nhắc trong thread → `mentionCount` của dòng `thread` / `groups[].threadMentionCount`) → hiện dấu "@" cạnh `unreadCount`. Về 0 khi gọi `POST …/groups/:id/read` tới tin mới
 nhất. Popup gợi ý lấy từ `groups[].members` (`actorId`, `name`, `username`, `avatarUrl`).
 
 **Thông báo**: mỗi người được nhắc nhận 1 frame `notification`
@@ -806,7 +815,7 @@ Server → Client:
 | `pong` | trả `ping` | `{server_now}` |
 | `message.new` | có tin nhắn mới trong hội thoại mình là thành viên (kể cả tin của bot) | object message đầy đủ |
 | `message.deleted` | tin nhắn bị xoá | `{conversation_id, message_id}` |
-| `message.read` | có người đọc tin | `{conversation_id, message_id, user_id, seen_at}` |
+| `message.read` | có người đọc tin | `{conversation_id, message_id, thread_root_id, user_id, seen_at}` (`thread_root_id` null = đọc trong nhóm) |
 | `typing` | người khác đang nhập (không gửi lại cho chính người đó) | `{conversation_id, user_id, typing}` |
 | `user` | hồ sơ người chung nhóm đổi trên CMS (họ tên, username, avatar, vai trò) | `{user_id, actor_id, name, username, avatar_url, role, status}` |
 | `form.submitted` | CMS vừa nhận form tạo yêu cầu (dòng "SKY · Đã gửi yêu cầu WEB-…") | object message (`type: "system"`, `metadata.kind: "form_submitted"`) — **không** đến bằng `message.new` |
@@ -913,6 +922,173 @@ Sau mỗi lần reconnect, FE nên gọi `GET /api/v1/conversations/:id/messages
 
 ---
 
+## Web Push
+
+Đưa **thông báo** (cùng dữ liệu với frame WS `notification`, gồm cả thông báo CMS gửi lẫn thông báo
+nhắc tên `@`) ra thông báo của hệ điều hành — kể cả khi người dùng **đã đóng tab**. Đây là kênh
+thứ hai bên cạnh WebSocket, không thay thế nó: tin nhắn thường **không** có push, chỉ có
+thông báo (cái chuông).
+
+```
+CMS / nhắc tên @ ─► notifications (DB) ─┬─► WS "notification"   (tab đang mở)
+                                        └─► Web Push ─► FCM / Mozilla / Apple / WNS ─► service worker ─► thông báo OS
+```
+
+Code mẫu chạy được nằm sẵn trong repo, FE copy về dùng:
+
+| File | Là gì |
+|---|---|
+| [`web/sw.js`](../web/sw.js) | service worker: nhận `push` → hiện thông báo; bấm → mở / focus đúng nhóm, thread |
+| [`web/push.js`](../web/push.js) | `window.ChatPush.{sync, enable, disable}` — đăng ký / huỷ với server |
+| [`web/push.html`](../web/push.html) | trang thử: dán token → *Bật thông báo* → *Gửi thử* (`/demo/push.html` khi chạy local) |
+
+### 1. Điều kiện
+
+- Trang chạy trên **HTTPS** (hoặc `localhost`). Server bật `WEBPUSH_ENABLED=true` (xem [deploy.md](deploy.md#web-push)).
+- **Service worker thuộc origin của web chat**, không phải origin của chat-service: đặt `sw.js` ở
+  gốc site của FE (vd `https://chat.example.com/sw.js`) để scope bao cả app.
+- Trình duyệt: Chrome, Edge, Firefox, Safari 16+ (macOS). **iPhone/iPad (iOS 16.4+) chỉ nhận push khi
+  web được "Thêm vào màn hình chính"** (PWA, cần `manifest.json` có `display: standalone`).
+- Hỏi quyền (`Notification.requestPermission()`) **chỉ được gọi trong handler click** — Safari / Firefox
+  chặn nếu gọi tự động lúc tải trang. Bị từ chối (`denied`) thì web không tự hỏi lại được nữa,
+  người dùng phải bật trong cài đặt trình duyệt.
+
+### 2. API
+
+Đều dưới `/api/client/v1/chat`, cùng token với REST, envelope `{statusCode, code, message, element}`.
+
+| Method | Path | Body | `element` |
+|---|---|---|---|
+| GET | `/push/config` | — | `{enabled, publicKey}` — cũng có sẵn trong `bootstrap.push` |
+| POST | `/push/subscribe` | **nguyên** `PushSubscription.toJSON()`: `{endpoint, expirationTime, keys: {p256dh, auth}}` | `{subscription: {id, host, userAgent, failureCount, lastSuccessAt, createdAt, …}}` |
+| POST | `/push/unsubscribe` | `{endpoint}` | `{removed: 0\|1}` — chỉ gỡ được đăng ký của chính mình; không có cũng trả OK |
+| GET | `/push/subscriptions` | — | `{subscriptions: [...]}` — các trình duyệt đang nhận push (chỉ trả `host`, không trả `endpoint`) |
+| POST | `/push/test` | — | gửi **ngay** 1 push thử tới mọi trình duyệt của mình: `{sent, total, results: [{subscriptionId, host, status, ok, removed, error}]}` |
+
+Lỗi:
+
+| `code` | Khi nào |
+|---|---|
+| `PUSH_DISABLED` (400) | server chưa bật Web Push — FE ẩn nút bật thông báo khi `bootstrap.push.enabled = false` |
+| `INVALID_ENDPOINT` (400) | `endpoint` rỗng / không phải `https` / quá 2048 ký tự |
+| `PUSH_HOST_NOT_ALLOWED` (400) | `endpoint` không thuộc push service đã biết (FCM, Mozilla, Apple, WNS) |
+| `INVALID_PUSH_KEYS` (400) | `keys.p256dh` / `keys.auth` sai định dạng |
+
+Ghi chú hành vi:
+
+- `POST /push/subscribe` **gọi lặp lại vô hại** (upsert theo `endpoint`) → gọi mỗi lần mở app.
+- Cùng một trình duyệt đăng nhập tài khoản khác rồi gọi subscribe → đăng ký **chuyển sang người mới**,
+  người cũ không còn nhận push trên máy đó.
+- Mỗi người giữ tối đa `WEBPUSH_MAX_PER_USER` (mặc định 10) trình duyệt; vượt thì xoá cái cũ nhất.
+- Push service trả 404/410 (người dùng tắt quyền, xoá dữ liệu trình duyệt…) → server tự xoá đăng ký.
+
+### 3. Luồng FE
+
+```
+Mở app ── bootstrap ─► element.push = {enabled, publicKey}
+   │
+   ├─ permission = "granted" ─► ChatPush.sync()      (KHÔNG hỏi quyền; đảm bảo đăng ký còn đúng)
+   │                               register(sw.js) → pushManager.subscribe(publicKey) → POST /push/subscribe
+   │
+   ├─ permission = "default" ─► hiện nút / banner "Bật thông báo"
+   │        bấm ─► ChatPush.enable()   = requestPermission() rồi sync()
+   │
+   └─ permission = "denied"  ─► hướng dẫn bật lại trong cài đặt trình duyệt
+
+Đăng xuất ─► ChatPush.disable()  (POST /push/unsubscribe rồi subscription.unsubscribe())
+             gọi TRƯỚC khi xoá token, nếu không máy này vẫn nhận thông báo của tài khoản cũ
+```
+
+```js
+// sau bootstrap
+const el = await api('/api/client/v1/chat/bootstrap');
+const pushOpts = { base: CHAT_BASE, token, config: el.push, swUrl: '/sw.js' };
+if (el.push.enabled && ChatPush.isSupported()) {
+  if (ChatPush.permission() === 'granted') ChatPush.sync(pushOpts).catch(console.warn);
+  else if (ChatPush.permission() === 'default') showEnablePushButton(() => ChatPush.enable(pushOpts));
+}
+
+// service worker báo về tab (xem web/sw.js)
+navigator.serviceWorker.addEventListener('message', ({ data }) => {
+  if (data.type === 'chat.push.click') openNotification(data.notification); // mở nhóm / thread / tin
+  if (data.type === 'chat.push.resubscribe') ChatPush.sync(pushOpts);      // trình duyệt đổi đăng ký
+});
+
+// đăng xuất
+await ChatPush.disable(pushOpts);
+logout();
+```
+
+`ChatPush.sync()` tự xử lý trường hợp server **đổi VAPID key**: đăng ký cũ (ký bằng key cũ) bị huỷ và
+tạo lại với key mới.
+
+### 4. Payload service worker nhận
+
+`event.data.json()` trong `push`:
+
+```json
+{
+  "type": "notification",
+  "title": "ABC Workspace",
+  "body": "Trần Order nhắc đến bạn trong TEAM TEST 222: @Designer xem giúp file",
+  "tag": "notif-0b6d0c38-…",
+  "createdAt": "2026-11-30T13:21:47Z",
+  "unreadNotifications": 3,
+  "notification": {
+    "id": "0b6d0c38-…",
+    "text": "Trần Order nhắc đến bạn trong TEAM TEST 222: @Designer xem giúp file",
+    "read": false,
+    "createdAt": "2026-11-30T13:21:47Z",
+    "messageId": "3a0ea6e2-…",
+    "conversationId": "4075d650-…",
+    "groupId": "wg_91aeddfc3a825552",
+    "threadRootId": "9c1f…",
+    "payload": { "kind": "mention", "mentionAll": false }
+  }
+}
+```
+
+| Field | Dùng |
+|---|---|
+| `title`, `body` | đưa thẳng vào `showNotification(title, {body})`. `body` đã cắt ≤ 240 ký tự |
+| `tag` | `tag` của thông báo OS — cùng thông báo gửi lại thì thay, không chồng |
+| `unreadNotifications` | số cho badge (`navigator.setAppBadge`); có thể **thiếu** |
+| `notification` | **giống hệt** payload frame WS `notification` → dùng chung code mở nhóm / thread: `groupId` (hoặc `conversationId`) → nhóm, có `threadRootId` thì mở thread đó, cuộn tới `messageId` |
+
+Payload bị giới hạn ~4 KB: thông báo quá dài thì server **bỏ `notification.payload`**, rồi nếu vẫn dài
+chỉ giữ `id` + vị trí (`messageId`, `conversationId`, `groupId`, `threadRootId`). Cần đủ dữ liệu thì
+gọi `GET /notifications` khi mở app.
+
+Push test (`POST /push/test`) có `notification.payload.kind = "push.test"` và **không** có trong
+danh sách thông báo.
+
+### 5. Hành vi của `web/sw.js` mẫu
+
+| Sự kiện | Làm gì |
+|---|---|
+| `push`, đang có tab của app **được focus** | không hiện thông báo OS (app đã có toast từ WS); chỉ `postMessage({type: 'chat.push'})` |
+| `push`, không có tab focus | `showNotification` + cập nhật badge |
+| `notificationclick` | có tab của app → `focus()` + `postMessage({type: 'chat.push.click', notification})`; không có → `openWindow(openUrl(n))` |
+| `pushsubscriptionchange` | báo tab `chat.push.resubscribe` (SW không có token nên không tự gọi server) |
+
+Sửa `openUrl()` trong `sw.js` cho đúng route của app (mặc định `/?notification=&group=&thread=&message=`).
+
+### 6. Thử trên máy
+
+```bash
+make vapid >> .env            # rồi sửa WEBPUSH_SUBJECT, khởi động lại server
+make run                      # hoặc make dev-up
+make -s token SUB=an          # copy token
+open http://localhost:8080/demo/push.html   # dán token → Bật thông báo → Gửi thử
+```
+
+Push thật đi qua FCM / Mozilla / Apple nên máy chạy server phải ra được Internet. Không thấy thông báo:
+kiểm tra quyền thông báo của trình duyệt **và** của hệ điều hành (macOS: Cài đặt → Thông báo →
+Chrome), chế độ Không làm phiền, rồi xem `results[].status` của `POST /push/test`
+(`201` = push service đã nhận; `403` = VAPID key không khớp key lúc đăng ký → `ChatPush.sync()` lại).
+
+---
+
 ## Thứ tự gọi API theo từng tình huống
 
 Mỗi mục là một kịch bản: **ai gọi gì, theo thứ tự nào, nhận lại gì, và event realtime nào bắn ra**.
@@ -940,6 +1116,7 @@ FE ──3──► CHAT  WebSocket  ws(s)://…/api/client/v1/chat/ws?token=<ac
 | 1 | CMS `auth/login` | lấy token (Chat **không** có login) |
 | 2 | CHAT `bootstrap` | danh sách nhóm + `unreadCount` + `chats` (thanh bên nhóm + thread, trang đầu) + thông báo → vẽ thanh bên. Cuộn: `bootstrap?chatCursor=` |
 | 3 | CHAT `/api/client/v1/chat/ws` | mở realtime, giữ suốt phiên |
+| 4 | CHAT `POST /push/subscribe` (qua `ChatPush.sync()`) | chỉ khi `bootstrap.push.enabled` và người dùng đã cho phép thông báo — xem [Web Push](#web-push) |
 
 Token hết hạn (401 ở bất kỳ request nào) → FE gọi CMS `POST /workspace/auth/refresh`, rồi **mở lại WebSocket** bằng token mới.
 
@@ -1122,6 +1299,10 @@ Vào nhóm bằng link mời: FE gọi CMS `POST /workspace/groups/join {token}`
 | Tạo yêu cầu | `POST /chat/forms/create_task/submit` |
 | Bấm nút card | `POST /chat/messages/{id}/actions` |
 | Nhận `notification` | hiện toast; `payload.kind = "mention"` = bị nhắc tên |
+| Bật thông báo ra OS (nút do người dùng bấm) | `ChatPush.enable()` → `POST /chat/push/subscribe` ([Web Push](#web-push)) |
+| Mỗi lần mở app (đã cho phép thông báo) | `ChatPush.sync()` → `POST /chat/push/subscribe` (lặp lại vô hại) |
+| Bấm vào thông báo OS | SW gửi `chat.push.click` {notification} → mở nhóm / thread như khi bấm thông báo trong chuông |
+| Đăng xuất | `ChatPush.disable()` → `POST /chat/push/unsubscribe` **trước** khi xoá token |
 | Mở chuông / bấm thông báo | `POST /chat/notifications/read` `{all: true}` hoặc `{ids: [...]}` (không đổi trạng thái đọc của nhóm) |
 | Nhận `user` | cập nhật tên / avatar của người đó (chip @, danh sách thành viên) |
 | Nhận `reload` | `GET /chat/bootstrap` lại |
@@ -1195,6 +1376,10 @@ open http://localhost:8080/demo/live.html
 Trang phục vụ **cùng origin** với API nên không vướng CORS và WebSocket nối thẳng được.
 Token lưu trong `localStorage` (bỏ tick "Ghi nhớ" nếu không muốn). Ở production tắt bằng
 `WEB_DEMO_DIR=""` — `docker-compose.prod.yml` đã đặt sẵn.
+
+Thử **Web Push** riêng ở `http://localhost:8080/demo/push.html` (dán token → *Bật thông báo* →
+*Gửi thử*); service worker và helper của trang đó (`web/sw.js`, `web/push.js`) là code mẫu cho FE —
+xem [Web Push](#web-push).
 
 ### Đã nối những gì
 

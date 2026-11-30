@@ -15,9 +15,19 @@ import (
 )
 
 type Service struct {
-	store repository.Store
-	hub   *realtime.Hub
+	store  repository.Store
+	hub    *realtime.Hub
+	pusher Pusher
 }
+
+// Pusher: kenh day thong bao ra ngoai app (Web Push). Phai KHONG chan —
+// Create duoc goi tren duong Bot API / gui tin.
+type Pusher interface {
+	NotifyNotification(n *domain.Notification)
+}
+
+// SetPusher gan kenh Web Push (nil = chi realtime WS).
+func (s *Service) SetPusher(p Pusher) { s.pusher = p }
 
 func New(store repository.Store, hub *realtime.Hub) *Service {
 	return &Service{store: store, hub: hub}
@@ -30,7 +40,8 @@ type CreateInput struct {
 	Payload   domain.JSONMap
 }
 
-// Create luu thong bao va day realtime ngay cho dung nguoi nhan.
+// Create luu thong bao, day realtime ngay cho dung nguoi nhan va xep hang Web Push
+// (toi trinh duyet da dang ky, ke ca khi da dong tab).
 func (s *Service) Create(ctx context.Context, in CreateInput) (*domain.Notification, error) {
 	n := &domain.Notification{
 		ID:        uuid.New(),
@@ -50,6 +61,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*domain.Notificat
 	s.hub.Publish(ctx, realtime.NewEvent(
 		realtime.EventNotification, "", []uuid.UUID{in.UserID}, n,
 	))
+	if s.pusher != nil {
+		s.pusher.NotifyNotification(n)
+	}
 	return n, nil
 }
 

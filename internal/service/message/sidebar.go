@@ -20,10 +20,14 @@ type SidebarItem struct {
 	// (chua co tin nao => tin goc). nil = nhom chua co tin nao.
 	LastMessage *domain.Message
 
-	// Chi group:
+	// Ca group lan thread, moi loai dem RIENG (khong cong don):
+	//   group  = tin GOC chua doc cua nhom (moc conversation_members.last_read_at)
+	//   thread = tin chua doc trong thread (moc thread_reads)
 	UnreadCount  int64
-	MentionCount int64      // tin chua doc nhac toi minh (dau "@")
-	PinnedAt     *time.Time // nguoi xem ghim nhom nay (nil = khong ghim)
+	MentionCount int64 // tin chua doc nhac toi minh (dau "@")
+
+	// Chi group:
+	PinnedAt *time.Time // nguoi xem ghim nhom nay (nil = khong ghim)
 
 	// Chi thread:
 	Root           *domain.Message // tin goc (card don / tin co nguoi tra loi), ThreadCount da gan
@@ -33,7 +37,7 @@ type SidebarItem struct {
 
 // ListSidebar: nhom + thread tron chung, moi hoat dong nhat truoc (lazy load bang cursor).
 // So query co dinh cho ca trang (danh sach, tin goc, tin cuoi thread, tin cuoi nhom,
-// unread) + 1 query moi NHOM khac nhau — khong N+1 theo so dong.
+// unread nhom, unread thread) + 1 query moi NHOM khac nhau — khong N+1 theo so dong.
 //
 // Nhom nguoi xem da ghim KHONG nam o day — lay rieng bang ListPinnedSidebar.
 func (s *Service) ListSidebar(ctx context.Context, actorID uuid.UUID, p paging.Page) ([]SidebarItem, paging.PageInfo, error) {
@@ -105,6 +109,10 @@ func (s *Service) buildSidebar(ctx context.Context, actorID uuid.UUID, rows []re
 	if err != nil {
 		return nil, err
 	}
+	threadUnread, err := s.convs.ThreadUnreadCounts(ctx, actorID, rootIDs)
+	if err != nil {
+		return nil, err
+	}
 	convByID := make(map[uuid.UUID]*domain.Conversation, len(convIDs))
 	for _, id := range convIDs {
 		c, err := s.store.Conversations().GetByID(ctx, id)
@@ -127,6 +135,8 @@ func (s *Service) buildSidebar(ctx context.Context, actorID uuid.UUID, rows []re
 			}
 			root.ThreadCount = r.ThreadCount
 			item.Root, item.ThreadCount, item.UserReplyCount = root, r.ThreadCount, r.UserReplyCount
+			item.UnreadCount = threadUnread[r.ID].Unread
+			item.MentionCount = threadUnread[r.ID].Mention
 			item.LastMessage = root
 			if last, ok := lastInThread[r.ID]; ok {
 				item.LastMessage = &last

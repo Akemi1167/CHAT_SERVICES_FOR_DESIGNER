@@ -24,7 +24,33 @@ type Config struct {
 	CMS      CMS
 	Log      Log
 	Presence Presence
+	WebPush  WebPush
 }
+
+// WebPush: day thong bao ra trinh duyet / he dieu hanh qua Web Push (VAPID).
+// Sinh cap khoa: make vapid. Doi khoa = moi dang ky cu het hieu luc (FE phai dang ky lai).
+type WebPush struct {
+	Enabled    bool
+	PublicKey  string // VAPID public key (base64url) — FE dung lam applicationServerKey
+	PrivateKey string
+	// Subject: "mailto:ops@domain" hoac "https://domain" — push service lien he khi co su co.
+	Subject string
+	Title   string        // tieu de thong bao tren OS
+	TTL     time.Duration // push service giu tin toi da bao lau khi may dang offline
+	Urgency string        // very-low | low | normal | high
+	Timeout time.Duration // timeout moi request toi push service
+
+	Workers     int // so goroutine gui song song
+	QueueSize   int // hang doi trong RAM; day thi bo bot (ghi log warn)
+	MaxPerUser  int // so trinh duyet toi da / user (vuot -> xoa cai cu nhat)
+	MaxFailures int // loi lien tiep bao nhieu lan thi xoa dang ky
+	// AllowedHosts: chi gui toi endpoint thuoc cac domain nay (chong SSRF).
+	// Khop chinh xac hoac la subdomain.
+	AllowedHosts []string
+}
+
+// DefaultWebPushHosts: push service cua Chrome/Edge (FCM), Firefox, Safari, Edge cu (WNS).
+const DefaultWebPushHosts = "fcm.googleapis.com,push.services.mozilla.com,push.apple.com,notify.windows.com"
 
 type App struct {
 	Name        string
@@ -228,6 +254,21 @@ func Load() (*Config, error) {
 			Heartbeat: dur("PRESENCE_HEARTBEAT", domain.DefaultPresenceHeartbeat),
 			TTL:       dur("PRESENCE_TTL", domain.DefaultPresenceTTL),
 		},
+		WebPush: WebPush{
+			Enabled:      boolean("WEBPUSH_ENABLED", false),
+			PublicKey:    str("WEBPUSH_VAPID_PUBLIC_KEY", ""),
+			PrivateKey:   str("WEBPUSH_VAPID_PRIVATE_KEY", ""),
+			Subject:      str("WEBPUSH_SUBJECT", ""),
+			Title:        str("WEBPUSH_TITLE", "ABC Workspace"),
+			TTL:          dur("WEBPUSH_TTL", 24*time.Hour),
+			Urgency:      str("WEBPUSH_URGENCY", "high"),
+			Timeout:      dur("WEBPUSH_TIMEOUT", 10*time.Second),
+			Workers:      num("WEBPUSH_WORKERS", 4),
+			QueueSize:    num("WEBPUSH_QUEUE_SIZE", 1000),
+			MaxPerUser:   num("WEBPUSH_MAX_PER_USER", 10),
+			MaxFailures:  num("WEBPUSH_MAX_FAILURES", 5),
+			AllowedHosts: list("WEBPUSH_ALLOWED_HOSTS", DefaultWebPushHosts),
+		},
 		Log: Log{
 			Level:  str("LOG_LEVEL", "info"),
 			Format: str("LOG_FORMAT", "json"),
@@ -255,6 +296,14 @@ func Load() (*Config, error) {
 	}
 	if cfg.CMS.Enabled && cfg.CMS.ServiceKey == "" {
 		missing = append(missing, "CHAT_SERVICE_KEY (CMS_ENABLED=true)")
+	}
+	if cfg.WebPush.Enabled {
+		if cfg.WebPush.PublicKey == "" || cfg.WebPush.PrivateKey == "" {
+			missing = append(missing, "WEBPUSH_VAPID_PUBLIC_KEY + WEBPUSH_VAPID_PRIVATE_KEY (WEBPUSH_ENABLED=true, sinh bang: make vapid)")
+		}
+		if cfg.WebPush.Subject == "" {
+			missing = append(missing, "WEBPUSH_SUBJECT (WEBPUSH_ENABLED=true, vd mailto:ops@domain)")
+		}
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("config: thieu bien moi truong bat buoc: %s", strings.Join(missing, ", "))
@@ -338,6 +387,12 @@ func (c *Config) WarnProd() []string {
 	if c.Log.DBEnabled && c.Log.DBRetention <= 0 {
 		warns = append(warns, "LOG_DB_RETENTION=0 : app_logs khong bao gio tu xoa, se phinh mai")
 	}
+	if c.WebPush.Enabled && strings.Contains(strings.ToLower(c.WebPush.Subject), "example.com") {
+		warns = append(warns, "WEBPUSH_SUBJECT dang la dia chi mau (example.com) : push service khong lien he duoc khi co su co")
+	}
+	if c.WebPush.Enabled && c.WebPush.TTL <= 0 {
+		warns = append(warns, "WEBPUSH_TTL=0 : may dang offline se khong bao gio nhan duoc push")
+	}
 	if c.Postgres.LogPretty {
 		warns = append(warns, "POSTGRES_LOG_PRETTY=true : chi dung o dev, SQL log se chua gia tri tham so that")
 	}
@@ -356,6 +411,17 @@ func str(key, def string) string {
 // dem truoc dau `#` (vd "true        "), ParseBool/Atoi se loi va am tham rot
 // ve gia tri mac dinh — cau hinh coi nhu bi bo qua ma khong bao gi.
 func env(key string) string { return strings.TrimSpace(os.Getenv(key)) }
+
+// list doc danh sach phan cach bang dau phay (bo phan tu rong).
+func list(key, def string) []string {
+	var out []string
+	for _, v := range strings.Split(str(key, def), ",") {
+		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
 
 func num(key string, def int) int {
 	if v := env(key); v != "" {

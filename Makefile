@@ -74,6 +74,10 @@ run: ## Chay server (doc .env)
 token: ## Sinh JWT de test: make token SUB=user-001 NAME="Nguyen A" ROLE=designer
 	go run ./cmd/token -sub "$(or $(SUB),user-001)" -name "$(or $(NAME),Dev User)" -role "$(or $(ROLE),designer)"
 
+.PHONY: vapid
+vapid: ## Sinh cap khoa VAPID cho Web Push (in dong .env): make vapid
+	@go run ./cmd/vapid
+
 .PHONY: cms-check
 cms-check: ## Kiem tra ket noi CMS (JWKS, Workspace API, webhook HMAC, Bot API)
 	@./scripts/check-cms.sh

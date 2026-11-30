@@ -300,7 +300,8 @@ func (h *Handler) dispatch(ctx context.Context, client *realtime.Client, identit
 			return
 		}
 		h.hub.SendToClient(client, Outbound{Type: OutAck, Ref: in.ID,
-			Payload: fiber.Map{"unread_count": unread}})
+			Payload: fiber.Map{"unread_count": unread.UnreadCount, "mention_count": unread.MentionCount,
+				"thread_root_id": unread.ThreadRootID}})
 
 	case InMessageDelete:
 		var p deletePayload

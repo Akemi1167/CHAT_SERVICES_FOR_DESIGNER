@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thử Web Push — chat-service</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 32px auto; padding: 0 16px; color: #1f2328; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  p.hint { color: #59636e; margin-top: 0; }
+  label { display: block; font-weight: 600; margin: 16px 0 4px; }
+  textarea { width: 100%; box-sizing: border-box; font: 13px ui-monospace, monospace; padding: 8px; border: 1px solid #d1d9e0; border-radius: 6px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0; }
+  button { font: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid #d1d9e0; background: #f6f8fa; cursor: pointer; }
+  button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .status { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; padding: 12px; background: #f6f8fa; border-radius: 6px; }
+  .status dt { color: #59636e; }
+  .status dd { margin: 0; font-weight: 600; }
+  pre { background: #0d1117; color: #e6edf3; padding: 12px; border-radius: 6px; overflow: auto; font-size: 12px; min-height: 80px; }
+</style>
+</head>
+<body>
+<h1>Thử Web Push</h1>
+<p class="hint">Trang kiểm tra cho FE / QA. Cần chạy trên <code>https</code> hoặc <code>localhost</code>,
+server bật <code>WEBPUSH_ENABLED=true</code>. Service worker: <code>sw.js</code> cùng thư mục.</p>
+
+<label for="token">Access token (Bearer)</label>
+<textarea id="token" rows="3" placeholder="make -s token SUB=user-001  hoặc token CMS"></textarea>
+
+<dl class="status">
+  <dt>Trình duyệt hỗ trợ</dt><dd id="st-support">—</dd>
+  <dt>Quyền thông báo</dt><dd id="st-perm">—</dd>
+  <dt>Server bật push</dt><dd id="st-server">—</dd>
+  <dt>Trình duyệt này đã đăng ký</dt><dd id="st-sub">—</dd>
+</dl>
+
+<div class="row">
+  <button class="primary" id="btn-enable">Bật thông báo</button>
+  <button id="btn-test">Gửi thử</button>
+  <button id="btn-list">Các trình duyệt đã đăng ký</button>
+  <button id="btn-disable">Tắt thông báo</button>
+</div>
+
+<label>Kết quả</label>
+<pre id="out"></pre>
+
+<script src="push.js"></script>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const SW = 'sw.js';
+  const tokenEl = $('token');
+  tokenEl.value = localStorage.getItem('pushTestToken') || '';
+  tokenEl.addEventListener('change', () => { localStorage.setItem('pushTestToken', tokenEl.value.trim()); refresh(); });
+  const opts = () => ({ base: '', token: tokenEl.value.trim(), swUrl: SW });
+  const log = v => { $('out').textContent = typeof v === 'string' ? v : JSON.stringify(v, null, 2); };
+
+  async function refresh() {
+    $('st-support').textContent = ChatPush.isSupported() ? 'có' : 'KHÔNG (Safari iOS: phải "Thêm vào MH chính")';
+    $('st-perm').textContent = ChatPush.permission();
+    if (ChatPush.isSupported()) {
+      const reg = await navigator.serviceWorker.getRegistration(SW);
+      const sub = reg && await reg.pushManager.getSubscription();
+      $('st-sub').textContent = sub ? new URL(sub.endpoint).host : 'chưa';
+    }
+    if (!opts().token) { $('st-server').textContent = 'nhập token'; return; }
+    try {
+      const cfg = await ChatPush.api('', opts().token, '/push/config');
+      $('st-server').textContent = cfg.enabled ? 'có' : 'KHÔNG (WEBPUSH_ENABLED=false)';
+    } catch (e) { $('st-server').textContent = 'lỗi: ' + e.message; }
+  }
+
+  async function run(fn) {
+    try { log(await fn() ?? 'xong'); } catch (e) { log({ error: e.message, code: e.code, status: e.status }); }
+    refresh();
+  }
+
+  $('btn-enable').onclick = () => run(async () => {
+    const sub = await ChatPush.enable(opts());
+    return sub ? { subscribed: new URL(sub.endpoint).host } : 'Người dùng không cho phép thông báo';
+  });
+  $('btn-test').onclick = () => run(() => ChatPush.api('', opts().token, '/push/test', {}));
+  $('btn-list').onclick = () => run(() => ChatPush.api('', opts().token, '/push/subscriptions'));
+  $('btn-disable').onclick = () => run(async () => { await ChatPush.disable(opts()); return 'đã tắt'; });
+
+  navigator.serviceWorker && navigator.serviceWorker.addEventListener('message', e => log({ fromServiceWorker: e.data }));
+
+  refresh();
+  if (opts().token) ChatPush.sync(opts()).catch(() => {});
+})();
+</script>
+</body>
+</html>

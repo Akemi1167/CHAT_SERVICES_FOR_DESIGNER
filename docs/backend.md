@@ -12,6 +12,7 @@ Spec gốc do CMS đưa → [CHAT_SERVICE_INTEGRATION.md](CHAT_SERVICE_INTEGRATI
 - [Danh sách API](#danh-sách-api)
 - [Tích hợp CMS (Designer Bot)](#tích-hợp-cms-designer-bot)
 - [Bot @bot và mẫu (template)](#bot-bot-và-mẫu-template)
+- [Web Push](#web-push)
 - [Log trong database (debug)](#log-trong-database-debug)
 - [Postman](#postman)
 - [Hướng dẫn test](#hướng-dẫn-test)
@@ -45,7 +46,7 @@ Response có dạng `{"data": ..., "meta": {...}}` hoặc `{"error":{"code","mes
 | DELETE | `/api/v1/conversations/:id/members/:user_id` | xoá thành viên / tự rời nhóm |
 | GET | `/api/v1/conversations/:id/messages?thread_id=&only_root=&cursor=&limit=` | timeline (mới nhất trước) |
 | POST | `/api/v1/conversations/:id/messages` | gửi tin nhắn (kể cả `@bot ...`) |
-| POST | `/api/v1/conversations/:id/read` | đánh dấu đã đọc, trả `unread_count` |
+| POST | `/api/v1/conversations/:id/read` | đánh dấu đã đọc, trả `unread_count`, `mention_count`, `thread_root_id` (null = số của nhóm; tin trong thread → số của thread đó) |
 | GET | `/api/v1/messages/search?q=&conversation_id=&sender_id=&from_date=&to_date=` | tìm theo nội dung / mã task / người gửi / ngày |
 | GET | `/api/v1/messages/:message_id/replies?mode=direct\|thread&cursor=&limit=` | **phản hồi của 1 tin nhắn**: `direct` = trả lời trực tiếp (`reply_to_id`), `thread` = cả thread tin đó mở (`thread_id`); trả `root`, `replies` (cũ→mới), `reply_count`, `thread_count` |
 | GET | `/api/v1/messages/:message_id/readers` | danh sách người đã xem |
@@ -53,6 +54,11 @@ Response có dạng `{"data": ..., "meta": {...}}` hoặc `{"error":{"code","mes
 | GET | `/api/v1/conversations/:id/pinned?limit=50` | danh sách tin đã ghim (mới ghim trước) |
 | GET | `/api/v1/messages/:message_id/attachments/:attachment_id?redirect=` | metadata tệp đính kèm, `redirect=true` → 302 tới URL |
 | DELETE | `/api/v1/messages/:message_id` | xoá mềm |
+| GET | `/api/client/v1/chat/push/config` | `{enabled, publicKey}` cho Web Push (cũng có trong `bootstrap.push`) |
+| POST | `/api/client/v1/chat/push/subscribe` | lưu `PushSubscription.toJSON()` của trình duyệt (upsert theo `endpoint`) — [Web Push](#web-push) |
+| POST | `/api/client/v1/chat/push/unsubscribe` | `{endpoint}` — gỡ đăng ký của chính mình |
+| GET | `/api/client/v1/chat/push/subscriptions` | các trình duyệt đang nhận push (chỉ `host`) |
+| POST | `/api/client/v1/chat/push/test` | gửi ngay 1 push thử tới mọi trình duyệt của mình, trả kết quả từng cái |
 | GET | `/api/v1/bots` | danh sách bot |
 | GET | `/api/v1/bots/:slug/templates` | schema các mẫu (FE render form) |
 | POST | `/api/v1/bots/:slug/submissions` | gửi mẫu từ form |
@@ -245,7 +251,8 @@ Ba endpoint tài liệu ghi "chưa dùng / tuỳ chọn" nay đã có:
 
 `GET auth/me` · `GET bootstrap` · `POST groups/refresh` · `GET|POST groups/:id/messages` ·
 `POST groups/:id/read` · `POST groups/:id/pin` · `POST messages/:id/actions` · `POST forms/:formId/submit` ·
-`GET notifications` · `POST notifications/read`
+`GET notifications` · `POST notifications/read` · `GET push/config` · `POST push/subscribe` ·
+`POST push/unsubscribe` · `GET push/subscriptions` · `POST push/test` ([Web Push](#web-push))
 
 `:id` nhận cả `wg_…` và UUID. Realtime vẫn là WebSocket `/ws?token=<access token>` với tên event theo
 hợp đồng: `message` · `read` · `notification` · `presence` · `user` · `reload` (`typing`,
@@ -255,9 +262,9 @@ hợp đồng: `message` · `read` · `notification` · `presence` · `user` · 
 |---|---|
 | `POST groups/:id/messages` | `mentions` (actorId[]), `mentionAll` (chỉ admin / trợ lý, khác → `403 mention_all_forbidden`). Nhóm `dm` → `403 bot_dm_read_only` |
 | `POST groups/:id/pin` | `{"pinned": true\|false}` — ghim **riêng người gọi** (`conversation_members.pinned_at`); `reload` `group.pinned` cho các tab của chính họ |
-| `POST groups/:id/read` | **bắt buộc** `messageId` — đánh dấu đọc tới tin đó (về 0 cả `unreadCount` lẫn `mentionCount`) |
+| `POST groups/:id/read` | **bắt buộc** `messageId` — đánh dấu đọc tới tin đó. Tin gốc → tiến mốc của **nhóm**; tin trong thread → tiến mốc của **riêng thread đó** (bảng `thread_reads`). Trả `{unreadCount, mentionCount, threadRootId}`: `threadRootId = null` là số còn lại của nhóm, có giá trị là của thread |
 | `POST notifications/read` | `{"ids":[…]}` hoặc `{"all":true}` / body rỗng — chỉ thông báo (chuông), **không** đổi trạng thái đọc của nhóm |
-| `GET bootstrap` | `pinnedChats` (nhóm đã ghim), `chats` (không gồm nhóm đã ghim); `groups[]` có `type`, `avatarUrl`, `mentionCount`, `canMentionAll`, `pinned`, `pinnedAt` |
+| `GET bootstrap` | `push` = `{enabled, publicKey}` ([Web Push](#web-push)); `pinnedChats` (nhóm đã ghim), `chats` (không gồm nhóm đã ghim); `groups[]` có `type`, `avatarUrl`, `unreadCount`/`mentionCount` (chỉ tin gốc), `threadUnreadCount`/`threadMentionCount` (tổng mọi thread của nhóm), `canMentionAll`, `pinned`, `pinnedAt`; dòng `thread` trong `chats` có `unreadCount`/`mentionCount` riêng |
 | `POST forms/:formId/submit` | nhóm `dm` → `403 bot_dm_read_only` |
 
 FE gửi `teamId`, `normItemId`, `title`, `brief`, `quantity`, `size`, `urgencyCode`… trong `values` của
@@ -413,6 +420,106 @@ vào `thread_id` của submission.
 
 ---
 
+## Web Push
+
+Mỗi **thông báo** (bảng `notifications` — CMS gửi qua `POST /bot/v1/notifications` hoặc Chat tự tạo khi
+nhắc tên `@`) ngoài frame WS `notification` còn được đẩy ra **Web Push** tới mọi trình duyệt người nhận đã
+đăng ký, để thấy được cả khi đã đóng tab. Hợp đồng phía FE, service worker mẫu:
+[frontend.md → Web Push](frontend.md#web-push). Cấu hình khi deploy: [deploy.md → Web Push](deploy.md#web-push).
+
+### 1. Chỗ cài đặt
+
+| Phần | File |
+|---|---|
+| Bảng `push_subscriptions` (1 dòng / trình duyệt, `endpoint` unique) | `migrations/000013_push_subscriptions.up.sql`, `domain/push.go` |
+| Repository | `repository.PushSubscriptionRepository`, `repository/postgres/push_repo.go` |
+| Giao thức: mã hoá payload (RFC 8291 `aes128gcm`) + ký VAPID (RFC 8292) | `internal/webpush/client.go` (bọc thư viện `SherClockHolmes/webpush-go`) |
+| Nghiệp vụ: đăng ký, hàng đợi, worker, retry, dọn đăng ký chết | `internal/service/push/service.go` |
+| Móc vào thông báo | `notification.Service.SetPusher` → `Create()` gọi `NotifyNotification(n)` sau khi phát WS |
+| API cho FE | `transport/httpserver/clientapi/push.go`; `bootstrap.push = {enabled, publicKey}` |
+| Wiring + worker nền | `internal/app/app.go` (`push.New(...)`, `g.Go(a.push.Run)`) |
+| Sinh khoá | `cmd/vapid` (`make vapid`) |
+| FE mẫu | `web/sw.js`, `web/push.js`, `web/push.html` |
+
+### 2. Đường đi của một thông báo
+
+```
+notification.Service.Create
+   ├─ INSERT notifications
+   ├─ hub.Publish("notification")                     → tab đang mở (WS)
+   └─ push.NotifyNotification(n)  ── không chặn ──►  queue (RAM, WEBPUSH_QUEUE_SIZE)
+                                                          │  WEBPUSH_WORKERS goroutine
+                                                          ▼
+              ListByUser(push_subscriptions) + CountUnread  → payload JSON (≤ 3800 byte)
+                                                          │  mỗi trình duyệt
+                                                          ▼
+                      webpush.Send → POST endpoint (FCM / Mozilla / Apple / WNS)
+```
+
+| Push service trả | Xử lý |
+|---|---|
+| `2xx` | `failure_count = 0`, ghi `last_success_at` |
+| `404` / `410` | đăng ký chết (người dùng tắt quyền, xoá dữ liệu trình duyệt) → **xoá ngay** |
+| `429` / `5xx` / lỗi mạng | thử lại 2 lần (chờ 2s, 10s; có `Retry-After` thì theo nó, tối đa 1 phút) |
+| còn lại (`400`, `403`, `413`…) / hết lượt thử | `failure_count++`, `last_error`; chạm `WEBPUSH_MAX_FAILURES` → xoá |
+
+Ngoài ra: đăng ký có `expires_at` đã qua → xoá, không gửi; `endpoint` không còn thuộc
+`WEBPUSH_ALLOWED_HOSTS` (vd vừa thu hẹp danh sách) → xoá.
+
+### 3. Những quyết định đáng chú ý
+
+- **Bất đồng bộ, at-most-once.** `Create` (đường Bot API / gửi tin) không bao giờ đợi push service. Hàng đợi
+  nằm trong RAM: đầy thì bỏ (log `hang doi web push day`), tắt service thì phần chưa gửi mất. Chấp nhận được
+  vì thông báo vẫn nằm trong DB + chuông, push chỉ là kênh nhắc. Cần đảm bảo hơn thì chuyển sang bảng
+  outbox giống `service/outbox`.
+- **Nhiều instance:** instance nào tạo thông báo thì instance đó gửi — không trùng, không cần Redis.
+  Mọi instance phải dùng **cùng một cặp VAPID key**.
+- **Chống SSRF:** `endpoint` do trình duyệt gửi lên nhưng server sẽ POST tới đó, nên chỉ nhận `https` thuộc
+  `WEBPUSH_ALLOWED_HOSTS` (khớp chính xác hoặc subdomain), không có `user:pass@`, và client HTTP **không theo
+  redirect**.
+- **`endpoint` là bí mật** (ai có nó + khoá là gửi được push): log và API chỉ in `host` + `subscription_id`.
+- **Payload dùng chung `clientview.Notification`** (tiêm từ `app.go`, service không import transport) nên
+  `notification` trong push giống hệt frame WS. Quá ~4 KB thì bỏ dần: `payload` của CMS → chỉ giữ id + vị trí.
+- **Không lọc theo online.** Server gửi cả khi người dùng đang mở app; service worker mẫu tự bỏ qua thông báo
+  OS khi có tab đang focus. Lý do: presence chỉ biết "có WebSocket", không biết người dùng đang nhìn tab nào /
+  máy nào (điện thoại vẫn cần push khi máy tính đang online).
+- Tin nhắn thường **không** có push — chỉ thông báo. Muốn push cả tin nhắn thì gọi `NotifyNotification`
+  (hoặc hàm tương tự) từ hook `message.Service.AddMessageHook`.
+
+### 4. Cấu hình
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `WEBPUSH_ENABLED` | `false` | tắt thì API `/push/*` trả `PUSH_DISABLED`, `bootstrap.push.enabled = false`, không chạy worker |
+| `WEBPUSH_VAPID_PUBLIC_KEY` / `_PRIVATE_KEY` | — | bắt buộc khi bật; `make vapid`. Sai định dạng / không khớp nhau → service **không khởi động** |
+| `WEBPUSH_SUBJECT` | — | bắt buộc khi bật: `mailto:ops@…` hoặc `https://…` (đưa vào claim `sub` của VAPID JWT) |
+| `WEBPUSH_TITLE` | `ABC Workspace` | `title` trong payload |
+| `WEBPUSH_TTL` | `24h` | push service giữ tin bao lâu khi máy offline |
+| `WEBPUSH_URGENCY` | `high` | `very-low` \| `low` \| `normal` \| `high` |
+| `WEBPUSH_TIMEOUT` | `10s` | timeout mỗi request tới push service |
+| `WEBPUSH_WORKERS` / `WEBPUSH_QUEUE_SIZE` | `4` / `1000` | số goroutine gửi / sức chứa hàng đợi |
+| `WEBPUSH_MAX_PER_USER` | `10` | số trình duyệt tối đa mỗi người (vượt → xoá cũ nhất) |
+| `WEBPUSH_MAX_FAILURES` | `5` | lỗi liên tiếp bao nhiêu lần thì xoá đăng ký |
+| `WEBPUSH_ALLOWED_HOSTS` | `fcm.googleapis.com,push.services.mozilla.com,push.apple.com,notify.windows.com` | host được phép làm `endpoint` |
+
+### 5. Kiểm tra / debug
+
+```bash
+make vapid                                   # sinh khoá, dán vào .env
+TOK=$(make -s token SUB=an)
+curl -s localhost:8080/api/client/v1/chat/push/config -H "Authorization: Bearer $TOK"
+# đăng ký phải làm từ trình duyệt thật: http://localhost:8080/demo/push.html
+curl -s -X POST localhost:8080/api/client/v1/chat/push/test -H "Authorization: Bearer $TOK"
+make dblog Q=webpush                         # log của worker (gui loi, da xoa dang ky ...)
+make psql   # SELECT user_id, split_part(endpoint,'/',3) host, failure_count, last_error, last_success_at FROM push_subscriptions;
+```
+
+Test tự động: `go test ./internal/webpush ./internal/service/push` — `webpush` đóng vai trình duyệt, **giải mã
+ngược** payload theo RFC 8291 và kiểm chữ ký VAPID; `push` kiểm xử lý 2xx / 410 / 5xx / 4xx, chống SSRF,
+rút gọn payload, hàng đợi không chặn.
+
+---
+
 ## Log trong database (debug)
 
 Ngoài stdout / `LOG_FILE`, mỗi dòng log (slog) được ghi thêm **một bản sao** vào bảng `app_logs`
@@ -474,7 +581,7 @@ Thư mục `internal/postman/` có **4 file**:
 |---|---|
 | `chat-service-fe.postman_collection.json` · **Chat Service · A Workspace [FE]** | **đội FE** — `FLOW · Luồng của FE` + `/api/client/v1/chat/*` + mẫu WebSocket |
 | `chat-service-cms.postman_collection.json` · **Chat Service · A Workspace [CMS]** | **đội CMS** — `FLOW · Luồng của CMS` + `/bot/v1/*` |
-| `chat-service.postman_collection.json` · **Chat Service · A Workspace [GRPC]** | nội bộ — bản đầy đủ (90 request, 10 folder) |
+| `chat-service.postman_collection.json` · **Chat Service · A Workspace [GRPC]** | nội bộ — bản đầy đủ (95 request, 10 folder) |
 | `chat-service.local.postman_environment.json` | environment dùng chung cho cả 3 |
 
 Hai bản tách **dùng lại đúng các request của bản đầy đủ** (`gen_postman.py --check` đối chiếu, báo
@@ -563,7 +670,7 @@ make postman-flow TOKEN=$(make -s token SUB=demo-an) KEY=$CHAT_SERVICE_KEY STOP=
 Để trống `STOP` thì chạy hết 16 bước. Bước `2.2` cố ý **không** đổi `group_id`: nhóm CMS đẩy
 sang chỉ có thành viên do CMS khai, token của bạn không ở trong đó nên các bước `3.x` sẽ 403.
 
-### 4. Nội dung collection (90 request / 10 folder)
+### 4. Nội dung collection (95 request / 10 folder)
 
 | Folder | Nội dung |
 |---|---|
@@ -575,7 +682,7 @@ sang chỉ có thành viên do CMS khai, token của bạn không ở trong đó
 | `07 · Lỗi & quyền` | 401 thiếu token, 404 id nhóm không có, 403 không phải thành viên, 404 route sai, 400 tin nhắn rỗng |
 | `99 · Dọn dẹp` | rời nhóm / xoá thành viên (chạy sau cùng) |
 | `08 · CMS → Chat (Bot API)` | CMS gọi sang Chat: resolve user, gửi/sửa card (kèm `mentions`), thread, thông báo, đẩy nhóm (kèm `avatarUrl`), tạo chat riêng với bot (`type: "dm"`) |
-| `09 · API cho FE (hợp đồng CMS)` | `/api/client/v1/chat/*`: bootstrap, tin nhắn, nhắc tên (@), ghim / bỏ ghim nhóm, bấm nút card, gửi form, thông báo |
+| `09 · API cho FE (hợp đồng CMS)` | `/api/client/v1/chat/*`: bootstrap, tin nhắn, nhắc tên (@), ghim / bỏ ghim nhóm, bấm nút card, gửi form, thông báo, Web Push (`push/config`, `subscribe`, `subscriptions`, `test`, `unsubscribe`) |
 
 Mỗi folder cần cấu hình khác nhau:
 

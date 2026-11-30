@@ -119,6 +119,12 @@ type UserRepository interface {
 	ListCMSUserIDs(ctx context.Context) ([]int64, error)
 }
 
+// UnreadCount: so tin chua doc va so tin chua doc nhac toi minh (dau "@").
+type UnreadCount struct {
+	Unread  int64
+	Mention int64
+}
+
 type ConversationRepository interface {
 	Create(ctx context.Context, c *domain.Conversation) error
 	GetByID(ctx context.Context, id uuid.UUID) (*domain.Conversation, error)
@@ -137,10 +143,20 @@ type ConversationRepository interface {
 	MarkRead(ctx context.Context, convID, userID, msgID uuid.UUID, at time.Time) error
 	// SetPinned ghim (at != nil) / bo ghim (at == nil) nhom cho RIENG userID.
 	SetPinned(ctx context.Context, convID, userID uuid.UUID, at *time.Time) error
+	// UnreadCounts dem tin GOC chua doc cua nhom (thread_id IS NULL) — tin trong thread
+	// tinh rieng bang ThreadUnreadCounts.
 	UnreadCounts(ctx context.Context, userID uuid.UUID, convIDs []uuid.UUID) (map[uuid.UUID]int64, error)
-	// MentionCounts dem tin CHUA DOC nhac toi user (mentions chua mentionKey) cho tung
+	// MentionCounts dem tin GOC CHUA DOC nhac toi user (mentions chua mentionKey) cho tung
 	// hoi thoai — cung dieu kien "chua doc" voi UnreadCounts.
 	MentionCounts(ctx context.Context, userID uuid.UUID, mentionKey string, convIDs []uuid.UUID) (map[uuid.UUID]int64, error)
+
+	// MarkThreadRead tien moc da doc cua userID trong thread rootID (chi tien, khong lui).
+	MarkThreadRead(ctx context.Context, r domain.ThreadRead) error
+	// ThreadUnreadCounts: unread + mention chua doc cua tung thread (khoa = id tin goc).
+	ThreadUnreadCounts(ctx context.Context, userID uuid.UUID, mentionKey string, rootIDs []uuid.UUID) (map[uuid.UUID]UnreadCount, error)
+	// ThreadUnreadByConversation: tong unread + mention cua moi thread trong tung nhom
+	// (khoa = conversation id) — so phu canh nhom tren danh sach groups.
+	ThreadUnreadByConversation(ctx context.Context, userID uuid.UUID, mentionKey string, convIDs []uuid.UUID) (map[uuid.UUID]UnreadCount, error)
 
 	// ListPeerUserIDs: nhung nguoi dung chung it nhat 1 hoi thoai voi user nay
 	// (dung de phat su kien presence dung pham vi).
@@ -230,6 +246,21 @@ type NotificationRepository interface {
 	CountUnread(ctx context.Context, userID uuid.UUID) (int64, error)
 }
 
+// PushSubscriptionRepository: dang ky Web Push cua tung trinh duyet.
+type PushSubscriptionRepository interface {
+	// Upsert theo endpoint: endpoint da co (ke ca cua user khac) thi ghi de chu so huu + khoa.
+	Upsert(ctx context.Context, s *domain.PushSubscription) error
+	ListByUser(ctx context.Context, userID uuid.UUID) ([]domain.PushSubscription, error)
+	// DeleteByEndpoint chi xoa dong cua userID (khong cho go dang ky cua nguoi khac).
+	DeleteByEndpoint(ctx context.Context, userID uuid.UUID, endpoint string) (int64, error)
+	Delete(ctx context.Context, id uuid.UUID) error
+	// PruneUser giu lai keep dong moi nhat (theo updated_at) cua userID, xoa phan con lai.
+	PruneUser(ctx context.Context, userID uuid.UUID, keep int) (int64, error)
+	MarkSuccess(ctx context.Context, id uuid.UUID, at time.Time) error
+	// MarkFailure tang failure_count, tra gia tri moi.
+	MarkFailure(ctx context.Context, id uuid.UUID, errMsg string) (int, error)
+}
+
 // IdempotencyRepository luu ket qua Bot API theo Idempotency-Key (CMS retry cung key).
 type IdempotencyRepository interface {
 	Get(ctx context.Context, key string) (*domain.IdempotencyRecord, error)
@@ -259,5 +290,6 @@ type Store interface {
 	Notifications() NotificationRepository
 	Idempotency() IdempotencyRepository
 	Outbox() OutboxRepository
+	PushSubscriptions() PushSubscriptionRepository
 	Tx() TxManager
 }

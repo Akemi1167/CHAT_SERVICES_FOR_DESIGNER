@@ -98,7 +98,8 @@ Mỗi client có buffer gửi (`WS_SEND_BUFFER`). Client quá chậm làm đầy
 |---|---|---|
 | Trùng tin nhắn khi FE retry | `client_msg_id` do FE sinh + unique index `(conversation_id, client_msg_id)` | WS mất kết nối giữa lúc gửi là chuyện thường |
 | Chat riêng bị tạo trùng | `direct_key = sha1(sorted(2 user id))` + unique index | 2 người luôn chỉ có 1 hội thoại |
-| Đếm chưa đọc | `conversation_members.last_read_at` + `COUNT(*)` theo `created_at >` | nhanh, không cần bảng trạng thái từng tin nhắn |
+| Đếm chưa đọc | nhóm: `conversation_members.last_read_at` (chỉ tin gốc); thread: `thread_reads.last_read_at` (mỗi thread một mốc) + `COUNT(*)` theo `created_at >` | nhanh, không cần bảng trạng thái từng tin nhắn; đọc thread không làm mất số chưa đọc của nhóm và ngược lại |
+| Web Push | hàng đợi RAM + worker (`service/push`), không outbox | thông báo vẫn nằm trong DB + chuông; push chỉ là kênh nhắc nên at-most-once là đủ, và `Create` không bao giờ đợi FCM/Apple |
 | "Ai đã xem tin này" | bảng `message_receipts` | hiển thị danh sách người đã đọc theo spec |
 | Thread theo nhiệm vụ | `messages.thread_id` trỏ về message gốc | phản hồi hiện cả trong nhóm và trong thread (query theo `thread_id` hoặc `thread_id IS NULL`) |
 | Field "mềm" hay đổi | cột `metadata jsonb` ở messages/conversations, `payload jsonb` ở submissions | thêm thông tin không cần migration; khi field ổn định thì mới tách cột |
@@ -223,7 +224,8 @@ grep -rn "msgs.Replies\|\.Replies(" internal/transport
 | Frame WebSocket (`message.send`, `typing`…) | `internal/transport/httpserver/ws/handler.go` — hàm `dispatch`, mỗi loại frame là một `case` |
 | gRPC method | `api/proto/chat/v1/*.proto` (hợp đồng) → `internal/transport/grpcserver/*_handler.go` |
 | Event Chat gửi CMS | `internal/cms/client.go` (`SendEvent`), gọi từ `internal/service/card` và `internal/service/outbox` |
-| Job chạy nền | `internal/app/app.go` — mục `g.Go(...)` trong `Run()` (hub, đồng bộ CMS, outbox) |
+| Web Push (thông báo → trình duyệt) | `notification.Service.Create` → `internal/service/push` (hàng đợi + worker) → `internal/webpush/client.go` (mã hoá + VAPID). API FE: `clientapi/push.go` — xem [backend.md → Web Push](backend.md#web-push) |
+| Job chạy nền | `internal/app/app.go` — mục `g.Go(...)` trong `Run()` (hub, presence, đồng bộ CMS, outbox, worker Web Push) |
 | Wiring (ai phụ thuộc ai) | `internal/app/app.go` — đọc file này là thấy toàn bộ sơ đồ |
 
 ---
@@ -336,6 +338,8 @@ nhưng **rỗng**.
 
 | Lùi từ → đến | File chạy | Mất gì |
 |---|---|---|
+| 13 → 12 | `000013.down` | **bảng** `push_subscriptions` — mọi trình duyệt đã bật thông báo; người dùng chỉ nhận push lại sau khi mở app (FE `ChatPush.sync()` đăng ký lại) |
+| 12 → 11 | `000012.down` | **bảng** `thread_reads` (mốc đã đọc riêng từng thread — mọi thread quay về "chưa đọc" nếu migrate lên lại) |
 | 11 → 10 | `000011.down` | **bảng** `app_logs` (log debug, không ảnh hưởng dữ liệu nghiệp vụ) |
 | 10 → 9 | `000010.down` | không mất gì — **tạo lại** 6 bảng task rỗng (dữ liệu đã mất từ lúc chạy `000010.up`) |
 | 9 → 8 | `000009.down` | cột `conversation_members.pinned_at` (nhóm mỗi người đã ghim) |
