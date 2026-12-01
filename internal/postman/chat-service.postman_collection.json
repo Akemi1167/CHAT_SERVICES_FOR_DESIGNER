@@ -3840,6 +3840,126 @@
           ]
         },
         {
+          "name": "Xin link upload tệp (S3 presign)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/client/v1/chat/groups/{{group_id}}/uploads/presign",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "client",
+                "v1",
+                "chat",
+                "groups",
+                "{{group_id}}",
+                "uploads",
+                "presign"
+              ]
+            },
+            "description": "Bước 1/3 gửi tệp. Trả `uploadUrl` + `headers` (PUT thẳng lên S3, gửi **đúng y nguyên** headers — Content-Type / dung lượng nằm trong chữ ký) và `attachment` để gửi kèm tin ở bước 3.\n\nServer chưa bật S3 → `400 UPLOAD_DISABLED`. Lỗi khác: `FILE_TOO_LARGE`, `FILE_TYPE_NOT_ALLOWED`, `403 NOT_CONVERSATION_MEMBER`. Chi tiết: docs/frontend.md#upload-tệp.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fileName\": \"Banner Tết 2027.png\",\n  \"contentType\": \"image/png\",\n  \"size\": 102400\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cms_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 (S3 bat) hoac 400 UPLOAD_DISABLED / 403\", () => pm.expect(pm.response.code).to.be.oneOf([200, 400, 403]));",
+                  "if (pm.response.code === 200) { const el = pm.response.json().element; pm.test(\"co uploadUrl + attachment\", () => pm.expect(el).to.include.keys(\"uploadUrl\", \"method\", \"headers\", \"attachment\")); pm.collectionVariables.set(\"upload_attachment\", JSON.stringify(el.attachment)); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gửi tin kèm tệp",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/client/v1/chat/groups/{{group_id}}/messages",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "client",
+                "v1",
+                "chat",
+                "groups",
+                "{{group_id}}",
+                "messages"
+              ]
+            },
+            "description": "Bước 3/3 (sau khi PUT file lên `uploadUrl`): gửi `attachment` của bước 1 trong `attachments[]`.\n\nURL phải `http(s)` và thuộc domain S3/CDN của Chat (hoặc `ATTACHMENT_ALLOWED_HOSTS`) — sai → `400 INVALID_ATTACHMENT_URL` / `ATTACHMENT_HOST_NOT_ALLOWED`. Tối đa 10 tệp / tin. Response `attachments[]` dạng camelCase.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Bản nháp banner\",\n  \"clientMsgId\": \"{{$guid}}\",\n  \"attachments\": [\n    {\n      \"kind\": \"image\",\n      \"url\": \"https://cdn.example.com/chat/…/banner_tet_2027.png\",\n      \"name\": \"banner_tet_2027.png\",\n      \"mimeType\": \"image/png\",\n      \"sizeBytes\": 102400,\n      \"width\": 1200,\n      \"height\": 628\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cms_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 / 400 (host chua duoc phep) / 403\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 400, 403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Ghim nhóm",
           "request": {
             "method": "POST",

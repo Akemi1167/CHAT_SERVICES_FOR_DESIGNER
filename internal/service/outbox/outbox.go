@@ -73,6 +73,17 @@ func (s *Service) EnqueueMessageCreated(ctx context.Context, msg *domain.Message
 	}
 	message["mentions"] = mentions
 	message["mentionAll"] = msg.MentionAll
+	// Tep dinh kem (anh designer gui trong thread don): CMS luu cung tin nhan.
+	if len(msg.Attachments) > 0 {
+		atts := make([]map[string]any, 0, len(msg.Attachments))
+		for _, a := range msg.Attachments {
+			atts = append(atts, map[string]any{
+				"id": a.ID.String(), "kind": a.Kind, "url": a.URL, "name": a.Name,
+				"mimeType": a.MimeType, "sizeBytes": a.SizeBytes,
+			})
+		}
+		message["attachments"] = atts
+	}
 
 	fields := map[string]any{
 		"message": message,

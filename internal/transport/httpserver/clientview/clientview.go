@@ -73,7 +73,7 @@ func Message(m *domain.Message, actorID string) map[string]any {
 		view["threadRootId"] = m.ThreadID.String()
 	}
 	if len(m.Attachments) > 0 {
-		view["attachments"] = m.Attachments
+		view["attachments"] = Attachments(m.Attachments)
 	}
 	if m.BotSender != nil {
 		view["bot"] = map[string]any(m.BotSender)
@@ -313,4 +313,31 @@ func camel(s string) string {
 		b.WriteString(p[1:])
 	}
 	return b.String()
+}
+
+// Attachments: tep dinh kem dang camelCase (truoc day tra nguyen struct domain
+// nen ra snake_case, lech voi request va moi truong khac cua be mat nay).
+func Attachments(in []domain.Attachment) []map[string]any {
+	out := make([]map[string]any, 0, len(in))
+	for _, a := range in {
+		item := map[string]any{
+			"id":        a.ID.String(),
+			"messageId": a.MessageID.String(),
+			"kind":      a.Kind,
+			"url":       a.URL,
+			"name":      a.Name,
+			"mimeType":  a.MimeType,
+			"sizeBytes": a.SizeBytes,
+			"createdAt": a.CreatedAt,
+		}
+		if a.Width > 0 || a.Height > 0 {
+			item["width"] = a.Width
+			item["height"] = a.Height
+		}
+		if a.DurationMs > 0 {
+			item["durationMs"] = a.DurationMs
+		}
+		out = append(out, item)
+	}
+	return out
 }

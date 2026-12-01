@@ -24,6 +24,7 @@ import (
 	"github.com/abc-workspace/chat-service/internal/service/notification"
 	"github.com/abc-workspace/chat-service/internal/service/presence"
 	"github.com/abc-workspace/chat-service/internal/service/push"
+	"github.com/abc-workspace/chat-service/internal/service/upload"
 )
 
 type Deps struct {
@@ -37,8 +38,9 @@ type Deps struct {
 	Notifications *notification.Service
 	Presence      *presence.Service
 	CMSSync       *cmssync.Service
-	Push          *push.Service // Web Push (luon khac nil; tat thi Enabled() = false)
-	DBLogs        *dblog.Reader // doc app_logs cho GET /debug/logs
+	Push          *push.Service   // Web Push (luon khac nil; tat thi Enabled() = false)
+	Uploads       *upload.Service // presign S3 (luon khac nil; tat thi Enabled() = false)
+	DBLogs        *dblog.Reader   // doc app_logs cho GET /debug/logs
 	Ready         func(ctx context.Context) error
 }
 

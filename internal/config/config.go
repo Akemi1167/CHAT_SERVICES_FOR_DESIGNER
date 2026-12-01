@@ -25,7 +25,44 @@ type Config struct {
 	Log      Log
 	Presence Presence
 	WebPush  WebPush
+	Upload   Upload
 }
+
+// Upload: FE upload tep dinh kem THANG len S3 bang URL ky san (presigned PUT) —
+// file khong di qua Chat. Chat chi ky URL va luu URL cong khai trong tin nhan.
+// S3-compatible (MinIO, Wasabi, R2...) dung S3_ENDPOINT + S3_FORCE_PATH_STYLE.
+type Upload struct {
+	Enabled         bool   // S3_ENABLED
+	Endpoint        string // rong = AWS S3 theo region
+	Region          string
+	Bucket          string
+	AccessKeyID     string
+	SecretAccessKey string
+	ForcePathStyle  bool
+	// PublicBaseURL: URL file = PublicBaseURL + "/" + key (vd CDN). Rong = URL S3 cua bucket.
+	PublicBaseURL string
+	KeyPrefix     string        // thu muc goc trong bucket, vd "chat/"
+	PresignTTL    time.Duration // URL upload het han sau bao lau
+	MaxBytes      int64         // dung luong toi da 1 tep
+	// AllowedTypes: MIME duoc upload, ho tro "image/*". DeniedTypes luon bi chan
+	// (html / svg / js mo duoc nhu trang web -> XSS).
+	AllowedTypes []string
+	DeniedTypes  []string
+
+	// AttachmentHosts: host URL tep dinh kem duoc chap nhan khi GUI TIN (ngoai host
+	// cua PublicBaseURL). Rong va tat S3 = khong gioi han host (chi bat http/https).
+	AttachmentHosts []string
+	MaxAttachments  int // so tep toi da / tin
+}
+
+// DefaultUploadTypes: anh / video / am thanh / tai lieu van phong / file nen / file thiet ke.
+const DefaultUploadTypes = "image/*,video/*,audio/*,application/pdf,text/plain,text/csv," +
+	"application/zip,application/x-zip-compressed,application/vnd.rar,application/x-rar-compressed,application/x-7z-compressed," +
+	"application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.*," +
+	"application/postscript,application/illustrator,image/vnd.adobe.photoshop,application/octet-stream"
+
+// DefaultDeniedUploadTypes: trinh duyet mo nhu trang web -> chay script tren domain S3/CDN.
+const DefaultDeniedUploadTypes = "text/html,application/xhtml+xml,image/svg+xml,application/javascript,text/javascript,application/x-javascript,text/xml,application/xml"
 
 // WebPush: day thong bao ra trinh duyet / he dieu hanh qua Web Push (VAPID).
 // Sinh cap khoa: make vapid. Doi khoa = moi dang ky cu het hieu luc (FE phai dang ky lai).
@@ -269,6 +306,25 @@ func Load() (*Config, error) {
 			MaxFailures:  num("WEBPUSH_MAX_FAILURES", 5),
 			AllowedHosts: list("WEBPUSH_ALLOWED_HOSTS", DefaultWebPushHosts),
 		},
+		Upload: Upload{
+			Enabled:         boolean("S3_ENABLED", false),
+			Endpoint:        strings.TrimRight(str("S3_ENDPOINT", ""), "/"),
+			Region:          str("S3_REGION", "us-east-1"),
+			Bucket:          str("S3_BUCKET", ""),
+			AccessKeyID:     str("S3_ACCESS_KEY_ID", ""),
+			SecretAccessKey: str("S3_SECRET_ACCESS_KEY", ""),
+			// S3-compatible (co S3_ENDPOINT): mac dinh path-style (<endpoint>/<bucket>/<key>) —
+			// nhieu nha cung cap khong co DNS <bucket>.<endpoint> (vd s3.evgcloud.net).
+			ForcePathStyle:  boolean("S3_FORCE_PATH_STYLE", str("S3_ENDPOINT", "") != ""),
+			PublicBaseURL:   strings.TrimRight(str("S3_PUBLIC_BASE_URL", ""), "/"),
+			KeyPrefix:       str("S3_KEY_PREFIX", "chat/"),
+			PresignTTL:      dur("UPLOAD_PRESIGN_TTL", 10*time.Minute),
+			MaxBytes:        int64(num("UPLOAD_MAX_MB", 50)) << 20,
+			AllowedTypes:    list("UPLOAD_ALLOWED_TYPES", DefaultUploadTypes),
+			DeniedTypes:     list("UPLOAD_DENIED_TYPES", DefaultDeniedUploadTypes),
+			AttachmentHosts: list("ATTACHMENT_ALLOWED_HOSTS", ""),
+			MaxAttachments:  num("ATTACHMENT_MAX_PER_MESSAGE", 10),
+		},
 		Log: Log{
 			Level:  str("LOG_LEVEL", "info"),
 			Format: str("LOG_FORMAT", "json"),
@@ -303,6 +359,14 @@ func Load() (*Config, error) {
 		}
 		if cfg.WebPush.Subject == "" {
 			missing = append(missing, "WEBPUSH_SUBJECT (WEBPUSH_ENABLED=true, vd mailto:ops@domain)")
+		}
+	}
+	if cfg.Upload.Enabled {
+		if cfg.Upload.Bucket == "" {
+			missing = append(missing, "S3_BUCKET (S3_ENABLED=true)")
+		}
+		if cfg.Upload.AccessKeyID == "" || cfg.Upload.SecretAccessKey == "" {
+			missing = append(missing, "S3_ACCESS_KEY_ID + S3_SECRET_ACCESS_KEY (S3_ENABLED=true)")
 		}
 	}
 	if len(missing) > 0 {
@@ -393,6 +457,12 @@ func (c *Config) WarnProd() []string {
 	if c.WebPush.Enabled && c.WebPush.TTL <= 0 {
 		warns = append(warns, "WEBPUSH_TTL=0 : may dang offline se khong bao gio nhan duoc push")
 	}
+	if c.Upload.Enabled && c.Upload.PublicBaseURL != "" && !strings.HasPrefix(c.Upload.PublicBaseURL, "https://") {
+		warns = append(warns, "S3_PUBLIC_BASE_URL khong phai https : trang web chat (https) se chan anh / tep tu http")
+	}
+	if !c.Upload.Enabled && len(c.Upload.AttachmentHosts) == 0 {
+		warns = append(warns, "S3_ENABLED=false va ATTACHMENT_ALLOWED_HOSTS rong : tin nhan chap nhan URL tep tu BAT KY domain nao")
+	}
 	if c.Postgres.LogPretty {
 		warns = append(warns, "POSTGRES_LOG_PRETTY=true : chi dung o dev, SQL log se chua gia tri tham so that")
 	}
@@ -410,7 +480,17 @@ func str(key, def string) string {
 // Bat buoc phai cat: docker compose truyen gia tri cua `.env` kem khoang trang
 // dem truoc dau `#` (vd "true        "), ParseBool/Atoi se loi va am tham rot
 // ve gia tri mac dinh — cau hinh coi nhu bi bo qua ma khong bao gi.
-func env(key string) string { return strings.TrimSpace(os.Getenv(key)) }
+//
+// Gia tri bat dau bang "#" coi nhu RONG: dong `.env` kieu `S3_REGION=   # vd ...`
+// (chi co chu thich) bi docker compose truyen nguyen "# vd ..." lam gia tri — URL /
+// region hong lam app khong khoi dong duoc.
+func env(key string) string {
+	v := strings.TrimSpace(os.Getenv(key))
+	if strings.HasPrefix(v, "#") {
+		return ""
+	}
+	return v
+}
 
 // list doc danh sach phan cach bang dau phay (bo phan tu rong).
 func list(key, def string) []string {

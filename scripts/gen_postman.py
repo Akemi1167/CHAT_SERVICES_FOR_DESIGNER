@@ -605,6 +605,30 @@ cms_client = folder(
             auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
             tests=('pm.test("200 (token thuoc nhom) hoac 403 (token khong thuoc nhom)",'
                    ' () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 403]));',)),
+        req("Xin link upload tệp (S3 presign)", "POST", "/api/client/v1/chat/groups/{{group_id}}/uploads/presign",
+            body={"fileName": "Banner Tết 2027.png", "contentType": "image/png", "size": 102400},
+            desc="Bước 1/3 gửi tệp. Trả `uploadUrl` + `headers` (PUT thẳng lên S3, gửi **đúng y nguyên** headers — "
+                 "Content-Type / dung lượng nằm trong chữ ký) và `attachment` để gửi kèm tin ở bước 3.\n\n"
+                 "Server chưa bật S3 → `400 UPLOAD_DISABLED`. Lỗi khác: `FILE_TOO_LARGE`, `FILE_TYPE_NOT_ALLOWED`, "
+                 "`403 NOT_CONVERSATION_MEMBER`. Chi tiết: docs/frontend.md#upload-tệp.",
+            auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
+            tests=('pm.test("200 (S3 bat) hoac 400 UPLOAD_DISABLED / 403",'
+                   ' () => pm.expect(pm.response.code).to.be.oneOf([200, 400, 403]));',
+                   'if (pm.response.code === 200) { const el = pm.response.json().element;'
+                   ' pm.test("co uploadUrl + attachment", () => pm.expect(el).to.include.keys("uploadUrl", "method", "headers", "attachment"));'
+                   ' pm.collectionVariables.set("upload_attachment", JSON.stringify(el.attachment)); }')),
+        req("Gửi tin kèm tệp", "POST", "/api/client/v1/chat/groups/{{group_id}}/messages",
+            body={"text": "Bản nháp banner", "clientMsgId": "{{$guid}}",
+                  "attachments": [{"kind": "image", "url": "https://cdn.example.com/chat/…/banner_tet_2027.png",
+                                   "name": "banner_tet_2027.png", "mimeType": "image/png", "sizeBytes": 102400,
+                                   "width": 1200, "height": 628}]},
+            desc="Bước 3/3 (sau khi PUT file lên `uploadUrl`): gửi `attachment` của bước 1 trong `attachments[]`.\n\n"
+                 "URL phải `http(s)` và thuộc domain S3/CDN của Chat (hoặc `ATTACHMENT_ALLOWED_HOSTS`) — sai → "
+                 "`400 INVALID_ATTACHMENT_URL` / `ATTACHMENT_HOST_NOT_ALLOWED`. Tối đa 10 tệp / tin. "
+                 "Response `attachments[]` dạng camelCase.",
+            auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
+            tests=('pm.test("200 / 400 (host chua duoc phep) / 403",'
+                   ' () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 400, 403]));',)),
         req("Ghim nhóm", "POST", "/api/client/v1/chat/groups/{{group_id}}/pin",
             body={"pinned": True},
             desc="Ghim nhóm lên đầu thanh bên — **riêng người gọi**, người khác không bị ảnh hưởng. "

@@ -12,6 +12,7 @@ Chi tiết từng endpoint → [backend.md](backend.md)
 
 - [Hợp đồng FE](#hợp-đồng-fe)
 - [Giao thức WebSocket](#giao-thức-websocket)
+- [Upload tệp](#upload-tệp) — gửi ảnh, video, tệp (S3)
 - [Web Push](#web-push) — thông báo ra hệ điều hành, kể cả khi đã đóng tab
 - [Thứ tự gọi API theo từng tình huống](#thứ-tự-gọi-api-theo-từng-tình-huống)
 - [Giao diện mẫu chạy thật](#giao-diện-mẫu-chạy-thật)
@@ -212,7 +213,50 @@ Một tin nhắn (A):
 | `reply_count` | số tin **trả lời trực tiếp** → badge nhỏ |
 | `thread_count` | số tin **trong thread** tin này mở → nút "N phản hồi" trên card |
 | `metadata` | dữ liệu có cấu trúc của tin hệ thống (xem mục 6) |
-| `attachments` | `[{kind,url,name,mime_type,size_bytes,width,height,duration_ms}]` |
+| `attachments` | `[{kind,url,name,mime_type,size_bytes,width,height,duration_ms}]` — bề mặt (B) và `/api/client/v1/chat/ws` trả camelCase `{id, messageId, kind, url, name, mimeType, sizeBytes, width?, height?, durationMs?, createdAt}` |
+
+#### Đọc tin nhóm và thread — tách riêng
+
+Một nhóm có hai lớp tin, **danh sách, mốc đã đọc và số chưa đọc đều riêng**:
+
+| | Nhóm (tin **gốc**) | Thread (tin có `threadRootId`) |
+|---|---|---|
+| Danh sách | `GET /groups/{id}/messages` — chỉ tin gốc, mới → cũ | `GET /groups/{id}/messages?threadRootId={rootId}` — tin trong thread **kèm tin gốc**, mới → cũ; hoặc `GET /messages/{rootId}/replies?mode=thread` → `{root, replies (cũ → mới)}` |
+| Cuộn lên | `?cursor=<pageInfo.nextCursor>` | như nhóm (cùng `threadRootId`) |
+| Số chưa đọc | `groups[].unreadCount` / `mentionCount`; dòng `type: "group"` của `chats` | dòng `type: "thread"` của `chats`; tổng mọi thread: `groups[].threadUnreadCount` / `threadMentionCount` |
+| Đánh dấu đọc | `POST /groups/{id}/read {"messageId": <tin GỐC mới nhất>}` | `POST /groups/{id}/read {"messageId": <tin mới nhất TRONG thread>}` |
+| Response đọc | `{unreadCount, mentionCount, threadRootId: null}` | `{unreadCount, mentionCount, threadRootId: "<rootId>"}` |
+
+Cùng một API `read` — server nhìn `messageId`: tin trong thread → chỉ mốc của **thread đó** tiến lên;
+tin gốc → chỉ mốc của **nhóm**. Đọc thread không làm nhóm về 0, đọc nhóm không làm thread về 0.
+
+```js
+// Mở nhóm
+const { messages } = (await api.get(`/groups/${gid}/messages?limit=30`)).element;
+if (messages.length) await api.post(`/groups/${gid}/read`, { messageId: messages[0].id }); // mới nhất ở [0]
+
+// Mở thread của tin gốc rootId (panel bên phải)
+const t = (await api.get(`/groups/${gid}/messages?threadRootId=${rootId}&limit=50`)).element;
+const latest = t.messages.find(m => m.threadRootId === rootId);      // tin mới nhất TRONG thread
+if (latest) {
+  const r = (await api.post(`/groups/${gid}/read`, { messageId: latest.id })).element;
+  setThreadUnread(r.threadRootId, r.unreadCount);                   // chỉ dòng thread này về 0
+}
+```
+
+WebSocket tương đương: `{"type":"message.read","payload":{"groupId":gid,"messageId":id}}` → `ack`
+`{unread_count, mention_count, thread_root_id}`.
+
+**Realtime**
+
+| Event | Payload | FE làm |
+|---|---|---|
+| `message` **không** có `threadRootId` | tin gốc | chèn vào khung nhóm; không phải tin của mình → dòng `group` +1 |
+| `message` **có** `threadRootId` | tin trong thread | **không** chèn vào khung nhóm; tin gốc `threadCount` +1; panel thread đang mở thì chèn vào panel; dòng `thread` +1 và `groups[].threadUnreadCount` +1 (nhóm giữ nguyên) |
+| `read` | `{conversationId, messageId, threadRootId, userId, seenAt}` | `threadRootId` null = ai đó đọc nhóm, có giá trị = đọc thread đó → cập nhật "đã xem". `userId` là mình (tab khác) → về 0 ở đây luôn |
+
+Đang mở panel thread mà tin mới tới thread đó → gọi `read` với tin mới đó ngay (giống mở nhóm), để
+dòng thread không nhảy số.
 
 #### Lấy phản hồi của một tin nhắn
 
@@ -391,7 +435,31 @@ Khuyên dùng WebSocket khi socket đang mở (mục 7), REST làm fallback:
 > tin cũ với `duplicated: true` và **không phát cho ai cả**. Sinh `crypto.randomUUID()` mỗi lần bấm
 > gửi, chỉ giữ nguyên khi **gửi lại chính tin đó** sau khi mất mạng.
 
-Upload tệp là service khác: FE upload xong lấy URL rồi gửi URL trong `attachments`.
+#### Gửi ảnh, video, tệp
+
+Ba bước — chi tiết, lỗi, cách hiển thị: mục [Upload tệp](#upload-tệp).
+
+1. `POST /groups/{id}/uploads/presign {fileName, contentType, size}` → `uploadUrl`, `headers`, `attachment`
+2. `PUT uploadUrl` với body = file và **đúng** `headers`
+3. Gửi tin, `attachments: [attachment]` — vào nhóm, hoặc vào thread nếu có `threadRootId`
+
+```js
+// REST (B)
+await api.post(`/groups/${gid}/messages`, {
+  text: "Bản nháp banner",                 // tuỳ chọn
+  threadRootId: rootId,                    // bỏ đi = gửi vào nhóm
+  attachments: [attachment],               // object nguyên vẹn của presign (thêm width/height nếu có)
+  clientMsgId: crypto.randomUUID(),
+});
+
+// WebSocket (khuyên dùng khi socket mở) — cùng trường
+ws.send(JSON.stringify({ id: cid, type: "message.send", payload: {
+  groupId: gid, threadRootId: rootId, text: "Bản nháp banner",
+  attachments: [attachment], clientMsgId: cid } }));
+```
+
+Tối đa 10 tệp / tin; URL phải là tệp đã upload qua Chat — tự dán link ngoài sẽ bị
+`400 ATTACHMENT_HOST_NOT_ALLOWED` (trừ domain trong `ATTACHMENT_ALLOWED_HOSTS`).
 
 #### Nhắc tên (@)
 
@@ -602,7 +670,7 @@ Nhận `ready` là kết nối thành công — **frame này nói rõ tab đang 
 
 | `type` | `payload` |
 |---|---|
-| `message.send` | `{conversation_id, content, reply_to_id?, thread_id?, attachments?, client_msg_id}` |
+| `message.send` | `{conversation_id, content, reply_to_id?, thread_id?, attachments?, client_msg_id}` (nhận cả camelCase: `groupId`, `text`, `threadRootId`, `clientMsgId`). `attachments` = object `attachment` của [uploads/presign](#upload-tệp), gửi vào nhóm hoặc thread (`thread_id`) |
 | `message.read` | `{conversation_id, message_id}` |
 | `message.delete` | `{message_id}` |
 | `typing` | `{conversation_id, typing: true}` |
@@ -614,7 +682,7 @@ Nhận `ready` là kết nối thành công — **frame này nói rõ tab đang 
 | `type` | Ý nghĩa |
 |---|---|
 | `ready` | kết nối xong |
-| `ack` | request của chính mình xong — `{client_msg_id, message, duplicated}` |
+| `ack` | request của chính mình xong — `{client_msg_id, message, duplicated}`. Trên `/api/client/v1/chat/ws`, `message` cùng hình dạng frame `message` (camelCase) |
 | `error` | `{code, message}` kèm `ref` = `id` của frame đã gửi |
 | `message` | tin mới **hoặc** tin được cập nhật (card đổi) → **upsert theo `id`** |
 | `message.deleted` | `{conversation_id, message_id}` |
@@ -773,6 +841,23 @@ Server → Client:
 > Khi test tay (Postman) thì cách an toàn nhất là **bỏ hẳn trường này** — server sẽ luôn tạo tin mới.
 > Server có log: `bo qua tin nhan trung client_msg_id (khong broadcast)`.
 
+**Gửi kèm link ảnh S3** (bề mặt `/api/client/v1/chat/ws`, camelCase) — `attachment` lấy từ
+[uploads/presign](#upload-tệp) sau khi PUT xong:
+
+```json
+// vào nhóm
+{"id":"c7","type":"message.send","payload":{"groupId":"wg_91aeddfc3a825552","clientMsgId":"c7",
+  "attachments":[{"kind":"image","url":"https://cdn…/chat/…/banner_tet_2027.png","name":"banner_tet_2027.png",
+                  "mimeType":"image/png","sizeBytes":102400,"width":1200,"height":628}]}}
+// vào thread của tin c59b57ac-… (vd card đơn)
+{"id":"c8","type":"message.send","payload":{"groupId":"wg_91aeddfc3a825552","threadRootId":"c59b57ac-…",
+  "text":"Bản sửa lần 2","clientMsgId":"c8","attachments":[{ "…": "như trên" }]}}
+```
+
+`ack.payload.message` có `attachments[]` camelCase như frame `message`. URL không phải `http(s)`,
+host lạ hoặc > 10 tệp → frame `error` (`invalid_attachment_url` / `attachment_host_not_allowed` /
+`too_many_attachments`), **không** tạo tin.
+
 #### `template.send` — gửi mẫu cho bot từ form (không cần gõ `@bot`)
 ```json
 {"id":"c2","type":"template.send","payload":{
@@ -919,6 +1004,118 @@ class ChatSocket {
 
 Sau mỗi lần reconnect, FE nên gọi `GET /api/v1/conversations/:id/messages?limit=50` (và dùng
 `meta.next_cursor` để lấy tiếp) để bù những event bị mất trong lúc offline.
+
+---
+
+## Upload tệp
+
+File **không đi qua Chat**: Chat chỉ kiểm quyền + ký URL, FE PUT bytes thẳng lên S3, rồi gửi tin
+với URL công khai. `bootstrap.upload = {enabled, maxSize}` — `enabled: false` thì ẩn nút đính kèm.
+
+```
+1. FE ──POST /api/client/v1/chat/groups/:id/uploads/presign {fileName, contentType, size}──► Chat
+        ◄── {uploadUrl, method:"PUT", headers, expiresAt, maxSize, attachment}
+2. FE ──PUT uploadUrl (body = file, headers y nguyên)──► S3        (200 = xong)
+3. FE ──POST /api/client/v1/chat/groups/:id/messages {text?, attachments:[attachment]}──► Chat
+```
+
+```js
+async function sendFile(groupId, file, text = "") {
+  const pre = await api.post(`/groups/${groupId}/uploads/presign`,
+    { fileName: file.name, contentType: file.type || "application/octet-stream", size: file.size });
+  const { uploadUrl, method, headers, attachment } = pre.element;
+  const put = await fetch(uploadUrl, { method, headers, body: file });   // KHONG them Authorization
+  if (!put.ok) throw new Error("Upload thất bại: " + put.status);
+  // ảnh: điền width/height để timeline giữ chỗ trước khi ảnh tải xong (tuỳ chọn)
+  return api.post(`/groups/${groupId}/messages`,
+    { text, attachments: [attachment], clientMsgId: crypto.randomUUID() });
+}
+```
+
+| Lỗi presign | Khi nào |
+|---|---|
+| `400 UPLOAD_DISABLED` | server chưa bật S3 |
+| `400 FILE_TOO_LARGE` | `size` > `maxSize` (mặc định 50 MB) — chặn sớm ở FE bằng `bootstrap.upload.maxSize` |
+| `400 FILE_TYPE_NOT_ALLOWED` | loại tệp không cho phép (HTML, SVG, JS… luôn bị chặn) |
+| `400 SIZE_REQUIRED` / `CONTENT_TYPE_REQUIRED` | thiếu `size` / `contentType` |
+| `403 NOT_CONVERSATION_MEMBER` / `BOT_DM_READ_ONLY` | không thuộc nhóm / chat riêng với bot |
+
+- `headers` (ít nhất `Content-Type`) nằm trong chữ ký: gửi **đúng y nguyên**, đổi loại tệp hoặc gửi file
+  khác dung lượng đã khai → S3 trả `403 SignatureDoesNotMatch`. `uploadUrl` hết hạn sau `expiresAt` (10 phút).
+- Gửi tin: tối đa 10 tệp / tin; URL phải `http(s)` và thuộc domain S3/CDN của Chat (hoặc
+  `ATTACHMENT_ALLOWED_HOSTS`) — sai → `400 INVALID_ATTACHMENT_URL` / `ATTACHMENT_HOST_NOT_ALLOWED`.
+- `kind`: `image` · `gif` · `video` · `audio` · `file` (presign tự suy từ `contentType`).
+- Tin trả về / frame `message`: `attachments[]` **camelCase** `{id, messageId, kind, url, name, mimeType,
+  sizeBytes, width?, height?, durationMs?, createdAt}` (trước 01/12/2026 là snake_case).
+- `/api/v1`: `POST /api/v1/conversations/:id/uploads/presign` `{file_name, content_type, size}` → snake_case.
+
+### Ảnh, video, âm thanh, tệp — điền gì, hiển thị thế nào
+
+| `kind` | Ví dụ | Nên điền thêm trước khi gửi | Hiển thị |
+|---|---|---|---|
+| `image` | png, jpg, webp, heic | `width`, `height` (`img.naturalWidth/Height`) | `<img loading="lazy">` giữ chỗ theo tỉ lệ, bấm phóng to |
+| `gif` | gif | `width`, `height` | như ảnh |
+| `video` | mp4, mov, webm | `width`, `height`, `durationMs` (`video.videoWidth`, `duration*1000`) | `<video controls preload="metadata">` |
+| `audio` | mp3, m4a, ogg | `durationMs` | `<audio controls>` |
+| `file` | pdf, docx, xlsx, zip, rar, 7z, psd, ai | — | dòng tệp: icon theo đuôi · `name` · `sizeBytes` · nút tải |
+
+```js
+// Đọc kích thước ảnh / video trước khi gửi (không bắt buộc — thiếu thì FE hiện khung mặc định)
+function mediaMeta(file) {
+  const url = URL.createObjectURL(file);
+  return new Promise((resolve) => {
+    if (file.type.startsWith("image/")) {
+      const img = new Image();
+      img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+      img.onerror = () => resolve({});
+      img.src = url;
+    } else if (file.type.startsWith("video/") || file.type.startsWith("audio/")) {
+      const v = document.createElement(file.type.startsWith("video/") ? "video" : "audio");
+      v.preload = "metadata";
+      v.onloadedmetadata = () => resolve({ width: v.videoWidth || undefined, height: v.videoHeight || undefined,
+                                           durationMs: Math.round(v.duration * 1000) });
+      v.onerror = () => resolve({});
+      v.src = url;
+    } else resolve({});
+  }).finally(() => URL.revokeObjectURL(url));
+}
+```
+
+### Nhiều tệp, thanh tiến độ
+
+- Mỗi tệp **một presign** (gọi song song), PUT song song, rồi **một** tin chứa tất cả (≤ 10).
+- `fetch` không báo tiến độ upload — dùng `XMLHttpRequest` để vẽ thanh %:
+
+```js
+function putWithProgress({ uploadUrl, method, headers }, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, uploadUrl);
+    Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v));  // KHÔNG thêm Authorization
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => (xhr.status === 200 ? resolve() : reject(new Error("S3 " + xhr.status)));
+    xhr.onerror = () => reject(new Error("Mất mạng khi upload"));
+    xhr.send(file);
+  });
+}
+
+async function sendFiles(gid, files, { text = "", threadRootId } = {}) {
+  const atts = await Promise.all(files.map(async (file) => {
+    const contentType = file.type || "application/octet-stream";
+    const pre = (await api.post(`/groups/${gid}/uploads/presign`,
+      { fileName: file.name, contentType, size: file.size })).element;
+    await putWithProgress(pre, file, (p) => showProgress(file, p));
+    return { ...pre.attachment, ...(await mediaMeta(file)) };
+  }));
+  return api.post(`/groups/${gid}/messages`,
+    { text, threadRootId, attachments: atts, clientMsgId: crypto.randomUUID() });
+}
+```
+
+- Hiển thị lạc quan: hiện bong bóng với `URL.createObjectURL(file)` ngay khi chọn, thay bằng tin thật
+  khi `ack` / frame `message` có cùng `clientMsgId`.
+- Lỗi S3 ở bước PUT: `403 SignatureDoesNotMatch` = headers khác bản ký / file khác `size` đã khai;
+  `403 Request has expired` = quá `expiresAt` → xin presign lại.
 
 ---
 
@@ -1282,6 +1479,38 @@ Vào nhóm bằng link mời: FE gọi CMS `POST /workspace/groups/join {token}`
 
 ---
 
+### L. Gửi ảnh / video / tệp (vào nhóm hoặc thread)
+
+```
+FE ──1──► CHAT  POST /api/client/v1/chat/groups/{id}/uploads/presign {fileName, contentType, size}
+   ◄─────       {uploadUrl, method, headers, expiresAt, maxSize, attachment}
+FE ──2──► S3    PUT uploadUrl (headers y nguyên)                                  → 200
+FE ──3──► CHAT  WS message.send {groupId, threadRootId?, text?, attachments:[attachment], clientMsgId}
+                (fallback REST POST /api/client/v1/chat/groups/{id}/messages, cùng trường)
+   ◄─────       ack {message (attachments camelCase)}
+          CHAT ══► realtime "message" cho cả nhóm (có threadRootId nếu gửi vào thread)
+          CHAT ──► CMS  message.created {…, attachments}
+```
+
+Chi tiết: [Upload tệp](#upload-tệp).
+
+---
+
+### M. Đọc tin: nhóm và thread
+
+```
+Mở nhóm:    GET  /groups/{id}/messages                       → tin gốc (mới → cũ)
+            POST /groups/{id}/read {messageId: messages[0].id} → {unreadCount:0, threadRootId:null}
+Mở thread:  GET  /groups/{id}/messages?threadRootId={root}   → tin trong thread + tin gốc
+            POST /groups/{id}/read {messageId: <mới nhất trong thread>}
+                                                              → {unreadCount:0, threadRootId:"<root>"}
+          CHAT ══► realtime "read" {threadRootId: null | root} cho cả nhóm (kể cả tab khác của mình)
+```
+
+Mốc đọc nhóm và thread độc lập — chi tiết: [Đọc tin nhóm và thread](#đọc-tin-nhóm-và-thread--tách-riêng).
+
+---
+
 ### J. Bảng tra nhanh — FE gọi gì, khi nào
 
 | Thời điểm | Request |
@@ -1292,7 +1521,8 @@ Vào nhóm bằng link mời: FE gọi CMS `POST /workspace/groups/join {token}`
 | Gửi tin | WS `message.send` (fallback `POST /chat/groups/{id}/messages`) |
 | Nhắc tên @ | gửi tin kèm `mentions: [actorId]` / `mentionAll: true` (chỉ khi `groups[].canMentionAll`) |
 | Ghim / bỏ ghim nhóm | `POST /chat/groups/{id}/pin` `{pinned: true\|false}` → vẽ lại từ `pinnedChats` |
-| Mở thread | `GET /chat/messages/{id}/replies?mode=thread` |
+| Mở thread | `GET /chat/groups/{id}/messages?threadRootId={root}` (hoặc `GET /chat/messages/{root}/replies?mode=thread`) → `POST /chat/groups/{id}/read` `{messageId: <tin mới nhất trong thread>}` (chỉ thread về 0) |
+| Gửi ảnh / video / tệp | `POST /chat/groups/{id}/uploads/presign` → PUT S3 → WS `message.send` `{attachments:[attachment], threadRootId?}` ([Upload tệp](#upload-tệp)) |
 | Thanh bên (nhóm + thread kiểu Lark) | `GET /chat/bootstrap` → `pinnedChats` (trên cùng) + `chats`; cuộn tiếp `?chatCursor=` |
 | Nhóm `type: "dm"` (chat riêng với bot) | chỉ đọc: ẩn ô nhập + "Tạo yêu cầu" (server trả `403 BOT_DM_READ_ONLY`) |
 | Mở chi tiết đơn theo mã | `GET /chat/cards/{code}` → card + `links` (Drive) + `activity` + `discussion` |

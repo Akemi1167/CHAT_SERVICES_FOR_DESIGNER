@@ -13,6 +13,7 @@ Spec gốc do CMS đưa → [CHAT_SERVICE_INTEGRATION.md](CHAT_SERVICE_INTEGRATI
 - [Tích hợp CMS (Designer Bot)](#tích-hợp-cms-designer-bot)
 - [Bot @bot và mẫu (template)](#bot-bot-và-mẫu-template)
 - [Web Push](#web-push)
+- [Upload tệp (S3)](#upload-tệp-s3)
 - [Log trong database (debug)](#log-trong-database-debug)
 - [Postman](#postman)
 - [Hướng dẫn test](#hướng-dẫn-test)
@@ -154,7 +155,7 @@ giữ trong bộ nhớ) thì tải lại theo `ids` của mọi actor đang có.
 - Mỗi tin có nhắc tên trả kèm `mentionUsers` (`actorId`, `name`, `username`, `role`, `avatarUrl`, cùng
   thứ tự `mentions`). Không lưu DB: `postgres.MessageRepo.attachMentionUsers` điền sau mỗi lần đọc tin,
   **1 query cho cả trang**, bỏ qua khi trang không có tin nào nhắc tên.
-- `message.created` sang CMS kèm `message.mentions`, `message.mentionAll`.
+- `message.created` sang CMS kèm `message.mentions`, `message.mentionAll`, `message.attachments` (`[{id, kind, url, name, mimeType, sizeBytes}]`, chỉ khi có tệp).
 
 ### 5. Đồng bộ nhóm & thành viên
 
@@ -518,6 +519,46 @@ make psql   # SELECT user_id, split_part(endpoint,'/',3) host, failure_count, la
 Test tự động: `go test ./internal/webpush ./internal/service/push` — `webpush` đóng vai trình duyệt, **giải mã
 ngược** payload theo RFC 8291 và kiểm chữ ký VAPID; `push` kiểm xử lý 2xx / 410 / 5xx / 4xx, chống SSRF,
 rút gọn payload, hàng đợi không chặn.
+
+---
+
+## Upload tệp (S3)
+
+FE upload tệp đính kèm **thẳng lên S3** bằng URL Chat ký sẵn (presigned PUT); file không đi qua Chat.
+Luồng FE + mã lỗi: [frontend.md → Upload tệp](frontend.md#upload-tệp).
+
+### 1. Chỗ cài đặt
+
+| Phần | File |
+|---|---|
+| Ký URL (aws-sdk-go-v2, SigV4, không gọi mạng) | `internal/objectstore/s3.go` |
+| Kiểm quyền / loại / dung lượng, sinh key | `internal/service/upload` |
+| Luật `attachments[]` khi gửi tin (mọi transport) | `internal/service/message/attachments.go` |
+| API | `POST /api/client/v1/chat/groups/:id/uploads/presign` (`clientapi/upload.go`) · `POST /api/v1/conversations/:id/uploads/presign` (`handler/upload.go`) |
+
+### 2. Những quyết định đáng chú ý
+
+- **Content-Type và Content-Length nằm trong chữ ký**: FE không đổi được loại tệp đã khai (chặn upload
+  HTML/SVG giả ảnh) và không upload quá dung lượng đã khai — S3 trả `403 SignatureDoesNotMatch`.
+- Key `<S3_KEY_PREFIX><conversationId>/<yyyy>/<mm>/<uuid>/<tên an toàn>`: UUID mỗi lần nên không ghi đè,
+  URL không đoán được; tên bỏ dấu, bỏ đường dẫn, ≤ 100 ký tự.
+- Loại cấm cứng (`UPLOAD_DENIED_TYPES`): HTML, SVG, JS, XML — trình duyệt mở như trang web.
+- Gửi tin: URL phải `http(s)` và thuộc host của `S3_PUBLIC_BASE_URL` hoặc `ATTACHMENT_ALLOWED_HOSTS`
+  (khớp chính xác hoặc subdomain); tối đa `ATTACHMENT_MAX_PER_MESSAGE` tệp. S3 tắt và danh sách rỗng
+  = không giới hạn host (chỉ chặn `javascript:` / `data:`…), có cảnh báo prod.
+- Chat **không** kiểm file đã thật sự upload chưa — URL lỗi chỉ hiện ảnh vỡ ở FE.
+
+### 3. Cấu hình bucket (một lần)
+
+- **CORS** — cho phép trình duyệt PUT từ domain web chat:
+  ```json
+  [{ "AllowedOrigins": ["https://chat.domain.com"], "AllowedMethods": ["PUT", "GET"],
+     "AllowedHeaders": ["content-type"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3600 }]
+  ```
+- **Đọc công khai** cho `S3_KEY_PREFIX*` (bucket policy `s3:GetObject`) **hoặc** CDN trỏ vào bucket
+  (đặt `S3_PUBLIC_BASE_URL`). Không mở thì URL trong tin trả `403`.
+- Access key chỉ cần `s3:PutObject` trên `arn:aws:s3:::<bucket>/<S3_KEY_PREFIX>*`.
+- Biến môi trường: `S3_*`, `UPLOAD_*`, `ATTACHMENT_*` trong `.env.example`.
 
 ---
 

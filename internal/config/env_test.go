@@ -42,3 +42,20 @@ func TestGiaTriRacThiDungMacDinh(t *testing.T) {
 		t.Error("khong set thi phai dung mac dinh")
 	}
 }
+
+// `.env` kieu `S3_REGION=   # vd ap-southeast-1`: compose truyen nguyen chu thich
+// lam gia tri -> phai coi la rong (dung mac dinh), khong lam app chet luc khoi dong.
+func TestGiaTriChiCoChuThichLaRong(t *testing.T) {
+	t.Setenv("T_CMT", "# vd ap-southeast-1")
+	if got := str("T_CMT", "us-east-1"); got != "us-east-1" {
+		t.Errorf("chu thich phai thanh mac dinh, nhan %q", got)
+	}
+	t.Setenv("T_CMT", "  # CDN neu co")
+	if got := str("T_CMT", ""); got != "" {
+		t.Errorf("chu thich co khoang trang truoc phai rong, nhan %q", got)
+	}
+	t.Setenv("T_CMT", "a,b # khong phai chu thich dau dong")
+	if got := str("T_CMT", ""); got == "" {
+		t.Error("gia tri that khong duoc bi xoa")
+	}
+}

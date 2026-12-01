@@ -109,15 +109,30 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// attachmentPayload nhan ca snake_case (/ws) lan camelCase (/api/client/v1/chat/ws —
+// FE gui thang object `attachment` cua uploads/presign). Truoc day chi doc snake_case
+// nen mimeType / sizeBytes / durationMs cua FE bi mat am tham.
 type attachmentPayload struct {
-	Kind       string `json:"kind"`
-	URL        string `json:"url"`
-	Name       string `json:"name"`
-	MimeType   string `json:"mime_type"`
-	SizeBytes  int64  `json:"size_bytes"`
-	Width      int32  `json:"width"`
-	Height     int32  `json:"height"`
-	DurationMs int32  `json:"duration_ms"`
+	Kind        string `json:"kind"`
+	URL         string `json:"url"`
+	Name        string `json:"name"`
+	MimeType    string `json:"mime_type"`
+	MimeType2   string `json:"mimeType"`
+	SizeBytes   int64  `json:"size_bytes"`
+	SizeBytes2  int64  `json:"sizeBytes"`
+	Width       int32  `json:"width"`
+	Height      int32  `json:"height"`
+	DurationMs  int32  `json:"duration_ms"`
+	DurationMs2 int32  `json:"durationMs"`
+}
+
+func firstPositive[T int32 | int64](values ...T) T {
+	for _, v := range values {
+		if v > 0 {
+			return v
+		}
+	}
+	return 0
 }
 
 type templateSendPayload struct {

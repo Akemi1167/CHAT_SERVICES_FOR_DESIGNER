@@ -222,10 +222,19 @@ func (h *Handler) dispatch(ctx context.Context, client *realtime.Client, identit
 			return
 		}
 		// ACK cho dung client da gui (event message.new da broadcast cho ca nhom).
+		// Be mat client: `message` / `bot_reply` cung hinh dang voi frame `message`
+		// (camelCase, card da loc) — truoc day la struct domain snake_case.
+		var msgOut, botOut any = res.Message, res.BotReply
+		if client.Dialect == realtime.DialectClient {
+			msgOut = h.hub.RenderClient(res.Message, identity.ActorID)
+			if res.BotReply != nil {
+				botOut = h.hub.RenderClient(res.BotReply, identity.ActorID)
+			}
+		}
 		h.hub.SendToClient(client, Outbound{Type: OutAck, Ref: in.ID, Payload: fiber.Map{
 			"client_msg_id": p.ClientMsgID,
-			"message":       res.Message,
-			"bot_reply":     res.BotReply,
+			"message":       msgOut,
+			"bot_reply":     botOut,
 			"submission":    res.Submission,
 			"duplicated":    res.Duplicated,
 		}})
@@ -384,8 +393,10 @@ func toDomainAttachments(in []attachmentPayload) []domain.Attachment {
 		}
 		out = append(out, domain.Attachment{
 			ID: uuid.New(), Kind: a.Kind, URL: a.URL, Name: a.Name,
-			MimeType: a.MimeType, SizeBytes: a.SizeBytes,
-			Width: a.Width, Height: a.Height, DurationMs: a.DurationMs,
+			MimeType:  firstNonEmpty(a.MimeType2, a.MimeType),
+			SizeBytes: firstPositive(a.SizeBytes2, a.SizeBytes),
+			Width:     a.Width, Height: a.Height,
+			DurationMs: firstPositive(a.DurationMs2, a.DurationMs),
 		})
 	}
 	return out

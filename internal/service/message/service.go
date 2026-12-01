@@ -31,6 +31,9 @@ type Service struct {
 
 	// hooks chay sau khi tin nhan cua nguoi dung da luu (vd day event sang CMS).
 	hooks []func(ctx context.Context, msg *domain.Message)
+
+	// attachPolicy: luat URL / so luong tep khi gui tin (attachments.go).
+	attachPolicy AttachmentPolicy
 }
 
 // AddMessageHook dang ky viec can lam sau khi tao tin nhan (khong chan request).
@@ -118,8 +121,13 @@ func (s *Service) Send(ctx context.Context, in SendInput) (*SendResult, error) {
 		return nil, apperr.Forbidden("reserved_message_type", "type nay chi he thong/bot duoc dung")
 	}
 
+	attachments, err := s.attachPolicy.Normalize(in.Attachments)
+	if err != nil {
+		return nil, err
+	}
+
 	content := strings.TrimSpace(in.Content)
-	if content == "" && len(in.Attachments) == 0 && in.TemplateCode == "" {
+	if content == "" && len(attachments) == 0 && in.TemplateCode == "" {
 		return nil, apperr.Invalid("empty_message", "Tin nhan phai co noi dung hoac tep")
 	}
 
@@ -157,7 +165,7 @@ func (s *Service) Send(ctx context.Context, in SendInput) (*SendResult, error) {
 		ReplyToID:      in.ReplyToID,
 		Metadata:       in.Metadata,
 		ClientMsgID:    in.ClientMsgID,
-		Attachments:    in.Attachments,
+		Attachments:    attachments,
 		CreatedAt:      now,
 	}
 	if mentions != nil {

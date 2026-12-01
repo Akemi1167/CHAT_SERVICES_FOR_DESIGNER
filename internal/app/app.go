@@ -22,6 +22,7 @@ import (
 	"github.com/abc-workspace/chat-service/internal/dblog"
 	"github.com/abc-workspace/chat-service/internal/domain"
 	"github.com/abc-workspace/chat-service/internal/logger"
+	"github.com/abc-workspace/chat-service/internal/objectstore"
 	"github.com/abc-workspace/chat-service/internal/pkg/jwtauth"
 	"github.com/abc-workspace/chat-service/internal/realtime"
 	"github.com/abc-workspace/chat-service/internal/repository/postgres"
@@ -35,6 +36,7 @@ import (
 	"github.com/abc-workspace/chat-service/internal/service/outbox"
 	"github.com/abc-workspace/chat-service/internal/service/presence"
 	"github.com/abc-workspace/chat-service/internal/service/push"
+	"github.com/abc-workspace/chat-service/internal/service/upload"
 	"github.com/abc-workspace/chat-service/internal/transport/grpcserver"
 	"github.com/abc-workspace/chat-service/internal/transport/httpserver"
 	"github.com/abc-workspace/chat-service/internal/transport/httpserver/clientview"
@@ -179,6 +181,33 @@ func New(cfg *config.Config) (*App, error) {
 	if pushSvc.Enabled() {
 		notifSvc.SetPusher(pushSvc)
 	}
+	// Upload tep dinh kem: FE PUT thang len S3 bang URL ky san (file khong qua Chat).
+	var signer upload.Signer
+	attachHosts := append([]string(nil), cfg.Upload.AttachmentHosts...)
+	if cfg.Upload.Enabled {
+		s3c, err := objectstore.New(objectstore.Config{
+			Endpoint: cfg.Upload.Endpoint, Region: cfg.Upload.Region, Bucket: cfg.Upload.Bucket,
+			AccessKeyID: cfg.Upload.AccessKeyID, SecretAccessKey: cfg.Upload.SecretAccessKey,
+			ForcePathStyle: cfg.Upload.ForcePathStyle, PublicBaseURL: cfg.Upload.PublicBaseURL,
+		})
+		if err != nil {
+			database.Close(db)
+			return nil, err
+		}
+		signer = s3c
+		// Tep upload qua Chat luon gui duoc; ATTACHMENT_ALLOWED_HOSTS them domain khac (CDN CMS...).
+		attachHosts = append(attachHosts, s3c.PublicHost())
+		slog.Info("upload S3 bat", "bucket", cfg.Upload.Bucket, "public_host", s3c.PublicHost(),
+			"max_mb", cfg.Upload.MaxBytes>>20)
+	}
+	uploadSvc := upload.New(store, signer, upload.Options{
+		KeyPrefix: cfg.Upload.KeyPrefix, TTL: cfg.Upload.PresignTTL, MaxBytes: cfg.Upload.MaxBytes,
+		AllowedTypes: cfg.Upload.AllowedTypes, DeniedTypes: cfg.Upload.DeniedTypes,
+	})
+	msgSvc.SetAttachmentPolicy(message.AttachmentPolicy{
+		AllowedHosts: attachHosts, MaxPerMessage: cfg.Upload.MaxAttachments,
+	})
+
 	// Nguong "online da cu" dung chung cho moi cho tra presence ra ngoai.
 	domain.SetPresenceTTL(cfg.Presence.TTL)
 	presenceSvc := presence.New(store, hub)
@@ -213,6 +242,7 @@ func New(cfg *config.Config) (*App, error) {
 		Presence:      presenceSvc,
 		CMSSync:       syncSvc,
 		Push:          pushSvc,
+		Uploads:       uploadSvc,
 		DBLogs:        dblog.NewReader(db),
 		Ready: func(ctx context.Context) error {
 			sqlDB, err := db.DB()

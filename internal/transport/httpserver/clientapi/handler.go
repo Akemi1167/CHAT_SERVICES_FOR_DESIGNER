@@ -17,18 +17,20 @@ import (
 	"github.com/abc-workspace/chat-service/internal/service/message"
 	"github.com/abc-workspace/chat-service/internal/service/notification"
 	"github.com/abc-workspace/chat-service/internal/service/push"
+	"github.com/abc-workspace/chat-service/internal/service/upload"
 	"github.com/abc-workspace/chat-service/internal/transport/httpserver/clientview"
 	"github.com/abc-workspace/chat-service/internal/transport/httpserver/middleware"
 )
 
 type Handler struct {
-	store  repository.Store
-	convs  *conversation.Service
-	msgs   *message.Service
-	cards  *card.Service
-	notifs *notification.Service
-	sync   *cmssync.Service
-	push   *push.Service
+	store   repository.Store
+	convs   *conversation.Service
+	msgs    *message.Service
+	cards   *card.Service
+	notifs  *notification.Service
+	sync    *cmssync.Service
+	push    *push.Service
+	uploads *upload.Service
 }
 
 func NewHandler(
@@ -39,8 +41,9 @@ func NewHandler(
 	notifs *notification.Service,
 	sync *cmssync.Service,
 	pushSvc *push.Service,
+	uploads *upload.Service,
 ) *Handler {
-	return &Handler{store: store, convs: convs, msgs: msgs, cards: cards, notifs: notifs, sync: sync, push: pushSvc}
+	return &Handler{store: store, convs: convs, msgs: msgs, cards: cards, notifs: notifs, sync: sync, push: pushSvc, uploads: uploads}
 }
 
 // Register gan route; router da di qua middleware auth.
@@ -52,6 +55,7 @@ func (h *Handler) Register(router fiber.Router) {
 	router.Post("/groups/:id/messages", h.SendMessage)
 	router.Post("/groups/:id/read", h.MarkRead)
 	router.Post("/groups/:id/pin", h.PinGroup)
+	router.Post("/groups/:id/uploads/presign", h.PresignUpload)
 	router.Get("/messages/:id/replies", h.Replies)
 	router.Get("/cards/:code", h.CardThread)
 	router.Post("/messages/:id/actions", h.RunAction)
@@ -143,6 +147,8 @@ func (h *Handler) Bootstrap(c *fiber.Ctx) error {
 		"unreadNotifications": unread,
 		// Web Push: FE dung publicKey lam applicationServerKey roi POST /push/subscribe.
 		"push": h.pushConfigView(),
+		// Upload tep: enabled=false thi FE an nut dinh kem.
+		"upload": h.uploadConfigView(),
 	})
 }
 

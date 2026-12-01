@@ -188,6 +188,15 @@ func (h *Hub) frameClient(ev Event, actorID string) ([]byte, error) {
 	})
 }
 
+// RenderClient doi payload sang hinh dang be mat client (nhu frame cua DialectClient).
+// Chua gan renderer thi tra nguyen payload.
+func (h *Hub) RenderClient(payload any, actorID string) any {
+	if h.clientRender == nil {
+		return payload
+	}
+	return h.clientRender(payload, actorID)
+}
+
 // SendToClient day 1 frame cho dung 1 ket noi (dung cho ACK/error cua chinh request do).
 func (h *Hub) SendToClient(c *Client, frame any) {
 	raw, err := json.Marshal(frame)

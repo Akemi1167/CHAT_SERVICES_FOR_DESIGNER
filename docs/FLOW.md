@@ -25,6 +25,8 @@ tham số, response thật, và **lệnh chạy thử dán là chạy**.
 - [Luồng H — Thành viên nhóm thay đổi](#luồng-h--thành-viên-nhóm-thay-đổi)
 - [Luồng I — Thông báo](#luồng-i--thông-báo)
 - [Luồng J — Chat riêng với bot & avatar nhóm](#luồng-j--chat-riêng-với-bot--avatar-nhóm)
+- [Luồng K — Đọc tin: nhóm và thread tách riêng](#luồng-k--đọc-tin-nhóm-và-thread-tách-riêng)
+- [Luồng L — Gửi ảnh, video, tệp (upload S3)](#luồng-l--gửi-ảnh-video-tệp-upload-s3)
 - [6. Chạy thử trọn vòng bằng một script](#6-chạy-thử-trọn-vòng-bằng-một-script)
 - [7. Bảng tra lỗi](#7-bảng-tra-lỗi)
 - [8. Giới hạn khi chạy ở local](#8-giới-hạn-khi-chạy-ở-local)
@@ -155,7 +157,7 @@ Có **bốn** danh mục khác nhau, hay bị lẫn vào nhau.
 |---|---|---|
 | `ping` | — | `pong` |
 | `presence.list` | `conversationId` (tuỳ chọn) | có — danh sách ai đang online |
-| `message.send` | `conversationId`, `text`, `type`, `threadRootId`, `replyToId`, `attachments[]`, `clientMsgId` | có |
+| `message.send` | `conversationId`, `text`, `type`, `threadRootId`, `replyToId`, `attachments[]` (object `attachment` của presign — [Luồng L](#luồng-l--gửi-ảnh-video-tệp-upload-s3)), `clientMsgId` | có (`message` camelCase trên `/api/client/v1/chat/ws`) |
 | `message.read` | `conversationId`, `messageId` (tin trong thread → đọc riêng thread đó) | có (`unread_count`, `mention_count`, `thread_root_id`) |
 | `message.delete` | `messageId` | có (`deleted`) |
 | `typing` | `conversationId`, `typing` | **không** |
@@ -385,7 +387,7 @@ Tạo đơn:  CMS ──POST /bot/v1/messages {card, mentions:[người làm, TL
 Nhắn @:   FE ──POST /chat/groups/:id/messages {text, mentions:["u_55"], mentionAll}──► Chat
             Chat: @all chỉ admin/trợ lý (403) · lọc thành viên · lưu · realtime `message`
                   · mỗi người 1 `notification` "X nhắc đến bạn trong …"
-          Chat ──message.created {message:{…, mentions, mentionAll}}──► CMS (outbox)
+          Chat ──message.created {message:{…, mentions, mentionAll, attachments?}}──► CMS (outbox)
 
 Đổi tên:  Chat ──GET /workspace/users?updatedSince=…──► CMS  (mỗi CMS_USER_SYNC_INTERVAL)
             Chat: cập nhật actor → realtime `user` → chip @ hiện tên mới
@@ -483,7 +485,8 @@ curl -s -X POST "$BASE/api/client/v1/chat/groups/$GROUP/read" \
   -d "{\"messageId\":\"$MSG\"}"; echo
 ```
 
-Người khác trong nhóm nhận event `read` → cập nhật dấu đã xem.
+Người khác trong nhóm nhận event `read` → cập nhật dấu đã xem. Đọc trong thread có mốc riêng,
+không làm nhóm về 0 — xem [Luồng K](#luồng-k--đọc-tin-nhóm-và-thread-tách-riêng).
 
 **Phân trang là cursor, không phải offset.** Timeline chat chèn tin liên tục, offset sẽ lệch.
 
@@ -511,14 +514,15 @@ curl -s -X POST "$BASE/api/client/v1/chat/groups/$GROUP/messages" \
 | `clientMsgId` | **nên** | UUID do FE sinh — **chống gửi trùng** |
 | `replyToId` | không | trả lời một tin |
 | `threadRootId` | không | gửi thẳng vào thread |
-| `attachments[]` | không | `{kind, url, name, mime_type, size_bytes, width, height}` |
+| `attachments[]` | không | `{kind, url, name, mimeType, sizeBytes, width?, height?, durationMs?}` — tối đa 10, URL phải là file đã upload qua Chat ([Luồng L](#luồng-l--gửi-ảnh-video-tệp-upload-s3)) |
 | `metadata` | không | JSON tự do, Chat không đọc |
 
 **`clientMsgId` quan trọng**: gửi lại cùng giá trị → server trả tin cũ với `duplicated: true` và
 **không phát cho ai**. Đó là cách retry an toàn khi mạng chập chờn — nhưng khi test tay thì mỗi
 lần phải đổi giá trị, không thì tưởng server hỏng.
 
-Chat **không lưu file**, chỉ lưu URL. Upload là service khác.
+Chat **không nhận bytes file**, chỉ lưu URL: FE xin link upload, PUT file thẳng lên S3, rồi gửi URL —
+[Luồng L](#luồng-l--gửi-ảnh-video-tệp-upload-s3).
 
 ---
 
@@ -1077,6 +1081,160 @@ curl -s -X POST "$BASE/api/client/v1/chat/groups/dm_b_1_u_10/messages" -H "Autho
 
 ---
 
+## Luồng K — Đọc tin: nhóm và thread tách riêng
+
+**Ai gọi**: FE. Một nhóm có **hai lớp tin**, đọc và đếm chưa đọc **riêng**:
+
+| | Tin **gốc** của nhóm | Tin **trong thread** |
+|---|---|---|
+| Là gì | tin không có `threadRootId` (tin thường, card đơn, "đã gửi yêu cầu") | tin có `threadRootId` = id tin gốc (trả lời trong thread, diễn biến đơn, Drive, card phần) |
+| Lấy danh sách | `GET /groups/{id}/messages` (mặc định **chỉ** tin gốc) | `GET /groups/{id}/messages?threadRootId={rootId}` hoặc `GET /messages/{rootId}/replies?mode=thread` |
+| Thứ tự / phân trang | mới → cũ, `cursor` cuộn lên | `?threadRootId=`: tin trong thread **kèm tin gốc**, mới → cũ, `cursor` như nhóm; `replies?mode=thread`: `root` riêng + `replies` cũ → mới |
+| Mốc đã đọc | `conversation_members.last_read_at` (1 mốc / người / nhóm) | `thread_reads` (1 mốc / người / thread) |
+| Số chưa đọc | `groups[].unreadCount` / `mentionCount`, dòng `group` của `chats` | dòng `thread` của `chats` (`unreadCount`, `mentionCount`); tổng mọi thread: `groups[].threadUnreadCount` / `threadMentionCount` |
+| Đánh dấu đọc | `POST /groups/{id}/read {messageId: <tin GỐC mới nhất>}` | `POST /groups/{id}/read {messageId: <tin mới nhất TRONG thread>}` |
+
+**Một API đọc, server tự phân biệt** theo `messageId`: tin đó nằm trong thread → chỉ mốc của thread
+đó tiến lên; tin gốc → chỉ mốc của nhóm. Đọc thread **không** làm nhóm về 0 và ngược lại.
+
+```bash
+# 1. Mở nhóm: 30 tin gốc mới nhất
+curl -s "$BASE/api/client/v1/chat/groups/$GROUP/messages?limit=30" -H "Authorization: Bearer $TOK"
+
+# 2. Đọc nhóm tới tin gốc mới nhất -> chỉ unread của NHÓM về 0
+curl -s -X POST "$BASE/api/client/v1/chat/groups/$GROUP/read" -H "Authorization: Bearer $TOK" \
+  -H 'Content-Type: application/json' -d "{\"messageId\":\"$ROOT_LATEST\"}"
+# → {"unreadCount":0,"mentionCount":0,"threadRootId":null}
+
+# 3. Mở thread của tin gốc $ROOT
+curl -s "$BASE/api/client/v1/chat/groups/$GROUP/messages?threadRootId=$ROOT&limit=50" -H "Authorization: Bearer $TOK"
+
+# 4. Đọc thread tới tin mới nhất TRONG thread -> chỉ unread của THREAD đó về 0
+curl -s -X POST "$BASE/api/client/v1/chat/groups/$GROUP/read" -H "Authorization: Bearer $TOK" \
+  -H 'Content-Type: application/json' -d "{\"messageId\":\"$THREAD_LATEST\"}"
+# → {"unreadCount":0,"mentionCount":0,"threadRootId":"<ROOT>"}
+```
+
+```
+            ┌───────────── nhóm "TEAM TEST" ──────────────┐
+ tin gốc:   │ m1   m2 [card WEB-…]   m3                   │  ← POST /read {m3}: nhóm = 0
+            │        └─ thread: r1  r2  r3                │  ← POST /read {r3}: thread m2 = 0
+            └─────────────────────────────────────────────┘
+ Tin mới r4 trong thread m2 → dòng `thread` m2 +1, `groups[].threadUnreadCount` +1, nhóm KHÔNG đổi.
+ Tin mới m4 (gốc)          → dòng `group` +1, thread KHÔNG đổi.
+```
+
+**WebSocket** — tương đương REST, ack trả cùng ba số:
+
+```json
+{"id":"r1","type":"message.read","payload":{"groupId":"wg_…","messageId":"<r3>"}}
+{"type":"ack","ref":"r1","payload":{"unread_count":0,"mention_count":0,"thread_root_id":"<m2>"}}
+```
+
+**Event `read`** gửi cho cả nhóm (cập nhật "đã xem"): `{conversationId, messageId, threadRootId, userId,
+seenAt}` — `threadRootId` null = đọc trong nhóm, có giá trị = đọc trong thread đó. Tab khác của **chính
+mình** cũng nhận → về 0 cùng lúc trên mọi thiết bị.
+
+| Lỗi | Khi nào |
+|---|---|
+| `400 MESSAGE_CONVERSATION_MISMATCH` | `messageId` không thuộc nhóm `{id}` |
+| `403 NOT_CONVERSATION_MEMBER` | không thuộc nhóm |
+| `404` | `messageId` không tồn tại |
+
+> Dấu "@" đếm như unread: `mentionCount` của nhóm chỉ từ tin gốc nhắc mình; của thread chỉ từ tin
+> trong thread đó. Mở đúng chỗ thì đúng dấu đó mất.
+
+---
+
+## Luồng L — Gửi ảnh, video, tệp (upload S3)
+
+**Ai gọi**: FE. File **không đi qua Chat** — Chat chỉ kiểm quyền + ký URL, FE PUT thẳng lên S3, rồi
+gửi tin chứa URL. Gửi vào **nhóm** hay **thread** chỉ khác `threadRootId` ở bước 3.
+
+```
+FE ──1──► CHAT  POST /api/client/v1/chat/groups/{id}/uploads/presign {fileName, contentType, size}
+   ◄─────       {uploadUrl, method:"PUT", headers, expiresAt, maxSize, attachment}
+FE ──2──► S3    PUT uploadUrl  (body = file, headers y nguyên)          → 200
+FE ──3──► CHAT  WS  message.send {groupId, threadRootId?, text?, attachments:[attachment], clientMsgId}
+          hoặc REST POST /groups/{id}/messages {…cùng các trường…}
+   ◄─────       ack / element.message
+          CHAT ══► realtime "message" (attachments[] camelCase) cho cả nhóm
+          CHAT ──► CMS  message.created {message:{…, attachments}}   (outbox)
+```
+
+`bootstrap.upload = {enabled, maxSize}` — `enabled: false` (server chưa bật S3) thì ẩn nút đính kèm.
+
+```bash
+# 1. Xin link upload (ảnh 100 KB)
+PRE=$(curl -s -X POST "$BASE/api/client/v1/chat/groups/$GROUP/uploads/presign" \
+  -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
+  -d '{"fileName":"Banner Tết 2027.png","contentType":"image/png","size":102400}')
+echo "$PRE" | python3 -m json.tool
+# element: {"uploadUrl":"https://bucket.s3…/chat/<convId>/2026/12/<uuid>/banner_tet_2027.png?X-Amz-…",
+#           "method":"PUT","headers":{"Content-Type":"image/png"},"expiresAt":"…","maxSize":52428800,
+#           "attachment":{"kind":"image","url":"https://cdn…/chat/…/banner_tet_2027.png",
+#                         "name":"banner_tet_2027.png","mimeType":"image/png","sizeBytes":102400}}
+
+# 2. PUT file lên S3 — Content-Type và dung lượng PHẢI đúng như đã khai
+curl -s -X PUT "$(echo "$PRE" | python3 -c 'import sys,json;print(json.load(sys.stdin)["element"]["uploadUrl"])')" \
+  -H 'Content-Type: image/png' --data-binary @banner.png -w '%{http_code}\n'
+
+# 3a. Gửi vào NHÓM
+ATT=$(echo "$PRE" | python3 -c 'import sys,json;print(json.dumps(json.load(sys.stdin)["element"]["attachment"]))')
+curl -s -X POST "$BASE/api/client/v1/chat/groups/$GROUP/messages" -H "Authorization: Bearer $TOK" \
+  -H 'Content-Type: application/json' -d "{\"text\":\"Bản nháp\",\"attachments\":[$ATT],\"clientMsgId\":\"$(uuidgen)\"}"
+
+# 3b. Gửi vào THREAD của tin $ROOT (vd card đơn) — chỉ thêm threadRootId
+curl -s -X POST "$BASE/api/client/v1/chat/groups/$GROUP/messages" -H "Authorization: Bearer $TOK" \
+  -H 'Content-Type: application/json' \
+  -d "{\"threadRootId\":\"$ROOT\",\"attachments\":[$ATT],\"clientMsgId\":\"$(uuidgen)\"}"
+```
+
+**Qua WebSocket** (khuyên dùng khi socket đang mở) — cùng trường, ack trả tin camelCase:
+
+```json
+{"id":"<uuid>","type":"message.send","payload":{
+  "groupId":"wg_91aeddfc3a825552",
+  "threadRootId":"c59b57ac-…",              // bỏ đi = gửi vào nhóm
+  "text":"Bản nháp banner",
+  "clientMsgId":"<uuid>",
+  "attachments":[{"kind":"image","url":"https://cdn…/chat/…/banner_tet_2027.png",
+                  "name":"banner_tet_2027.png","mimeType":"image/png","sizeBytes":102400,
+                  "width":1200,"height":628}]}}
+```
+
+**Loại tệp** (`kind` presign tự suy từ `contentType`):
+
+| `kind` | Ví dụ | Trường nên điền thêm (FE đọc được trước khi gửi) | FE hiển thị |
+|---|---|---|---|
+| `image` | png, jpg, webp, heic | `width`, `height` | `<img>` giữ chỗ theo tỉ lệ, bấm phóng to |
+| `gif` | gif | `width`, `height` | như ảnh (tự chạy) |
+| `video` | mp4, mov, webm | `width`, `height`, `durationMs` | `<video controls preload="metadata">` |
+| `audio` | mp3, m4a, ogg | `durationMs` | `<audio controls>` |
+| `file` | pdf, docx, xlsx, zip, rar, psd, ai | — | dòng tệp: tên · dung lượng · nút tải |
+
+- Mỗi tệp **một lần presign** (song song được), rồi **một tin** chứa tối đa 10 tệp. `text` tuỳ chọn.
+- Mặc định tối đa 50 MB / tệp (`UPLOAD_MAX_MB`); HTML / SVG / JS / XML luôn bị chặn.
+- `uploadUrl` hết hạn sau 10 phút (`expiresAt`) — hết hạn thì xin lại.
+- Chat **không kiểm** file đã thật sự lên S3 — FE chỉ gửi tin sau khi PUT trả 200.
+
+| Lỗi | Bước | Nghĩa |
+|---|---|---|
+| `400 UPLOAD_DISABLED` | 1 | server chưa bật S3 (`S3_ENABLED=false`) |
+| `400 FILE_TOO_LARGE` (`element.maxSize`) | 1 | quá dung lượng |
+| `400 FILE_TYPE_NOT_ALLOWED` | 1 | loại tệp bị chặn |
+| `400 SIZE_REQUIRED` / `CONTENT_TYPE_REQUIRED` | 1 | thiếu `size` / `contentType` |
+| `403 NOT_CONVERSATION_MEMBER` / `BOT_DM_READ_ONLY` | 1, 3 | không thuộc nhóm / chat riêng với bot |
+| S3 `403 SignatureDoesNotMatch` | 2 | headers khác bản ký, đổi loại tệp, hoặc file khác `size` đã khai |
+| S3 `403 Request has expired` | 2 | quá `expiresAt` |
+| `400 INVALID_ATTACHMENT_URL` | 3 | URL không phải `http(s)` (vd `javascript:`, `data:`) |
+| `400 ATTACHMENT_HOST_NOT_ALLOWED` | 3 | URL không thuộc S3/CDN của Chat hay `ATTACHMENT_ALLOWED_HOSTS` |
+| `400 TOO_MANY_ATTACHMENTS` | 3 | > 10 tệp / tin |
+
+Qua WebSocket các mã trên đến dạng frame `error` (chữ thường, vd `invalid_attachment_url`) kèm `ref`.
+
+---
+
 ## 6. Chạy thử trọn vòng bằng một script
 
 Cách nhanh nhất: Postman. Hai file riêng cho hai đội:
@@ -1155,6 +1313,9 @@ báo hiện ra theo thời gian thực.
 | 403 | `MENTION_ALL_FORBIDDEN` | `mentionAll` mà không phải admin / trợ lý | chỉ hiện `@all` khi `groups[].canMentionAll` |
 | 400 | `cms_disabled` | Chat chạy không có CMS | `CMS_ENABLED=true` |
 | 400 | `empty_message` | không có `text` và `attachments` | — |
+| 400 | `UPLOAD_DISABLED` / `FILE_TOO_LARGE` / `FILE_TYPE_NOT_ALLOWED` | xin link upload | ẩn nút đính kèm khi `bootstrap.upload.enabled = false`; chặn sớm theo `maxSize` ([Luồng L](#luồng-l--gửi-ảnh-video-tệp-upload-s3)) |
+| 400 | `INVALID_ATTACHMENT_URL` / `ATTACHMENT_HOST_NOT_ALLOWED` / `TOO_MANY_ATTACHMENTS` | gửi tin kèm tệp | chỉ gửi `attachment` do presign trả, ≤ 10 tệp |
+| 400 | `MESSAGE_CONVERSATION_MISMATCH` | `POST /read` với tin của nhóm khác | `messageId` phải thuộc nhóm `{id}` |
 | 404 | `conversation_not_found` | sai id nhóm | — |
 | 400 | `PUSH_DISABLED` | server chưa bật Web Push | ẩn nút "Bật thông báo" khi `bootstrap.push.enabled = false` |
 | 400 | `PUSH_HOST_NOT_ALLOWED` / `INVALID_ENDPOINT` / `INVALID_PUSH_KEYS` | `POST /push/subscribe` với subscription lạ | gửi **nguyên** `subscription.toJSON()` của trình duyệt |
@@ -1186,6 +1347,7 @@ Lỗi là JSON phẳng `{"code", "message", "retryable"}`.
 | `type` không biết | `error` `unknown_frame_type` |
 | gửi lại cùng `clientMsgId` | `ack` với `duplicated: true`, **không phát cho ai** |
 | gửi `typing` | **không có ack** — đúng, không phải lỗi |
+| `attachments` URL lạ / > 10 tệp | `error` `invalid_attachment_url` / `attachment_host_not_allowed` / `too_many_attachments` |
 | không hoạt động lâu | server ping mỗi 25s; client không trả pong trong 90s thì bị đóng |
 | mất kết nối | Pub/Sub là at-most-once → **gọi lại REST** `messages?cursor=` để đồng bộ |
 

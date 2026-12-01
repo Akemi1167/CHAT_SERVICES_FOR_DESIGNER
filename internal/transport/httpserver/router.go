@@ -19,7 +19,8 @@ func registerRoutes(app *fiber.App, cfg *config.Config, d Deps) {
 	convH := handler.NewConversationHandler(d.Conversations, d.Store)
 	msgH := handler.NewMessageHandler(d.Messages, d.Store)
 	botH := handler.NewBotHandler(d.Bots, d.Messages)
-	clientH := clientapi.NewHandler(d.Store, d.Conversations, d.Messages, d.Cards, d.Notifications, d.CMSSync, d.Push)
+	clientH := clientapi.NewHandler(d.Store, d.Conversations, d.Messages, d.Cards, d.Notifications, d.CMSSync, d.Push, d.Uploads)
+	uploadH := handler.NewUploadHandler(d.Uploads, d.Store)
 	cmsBotH := botapi.NewHandler(d.Store, d.CMSSync, d.Messages, d.Cards, d.Notifications, d.Presence)
 	wsH := ws.NewHandler(cfg.HTTP, d.Hub, d.Messages, d.Store)
 
@@ -106,6 +107,7 @@ func registerRoutes(app *fiber.App, cfg *config.Config, d Deps) {
 	conv.Post("/:id/messages", msgH.Send)
 	conv.Post("/:id/read", msgH.MarkRead)
 	conv.Get("/:id/pinned", msgH.ListPinned)
+	conv.Post("/:id/uploads/presign", uploadH.Presign)
 
 	msg := api.Group("/messages")
 	msg.Get("/search", msgH.Search)
