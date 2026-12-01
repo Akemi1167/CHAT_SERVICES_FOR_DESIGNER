@@ -637,6 +637,9 @@ func (h *Handler) groupView(c *fiber.Ctx, conv *domain.Conversation, me *domain.
 			item["username"] = m.User.Username
 			item["avatarUrl"] = m.User.AvatarURL
 			item["presence"] = string(m.User.LivePresence())
+			if m.User.Presence == domain.PresenceOffDuty && m.User.PresenceReason != "" {
+				item["presenceReason"] = m.User.PresenceReason
+			}
 			item["title"] = m.User.DisplayRole()
 		}
 		members = append(members, item)

@@ -476,9 +476,11 @@ curl -X PUT "$CHAT_API_BASE/presence" \
 
 | `status` | `reason` | Chat hiểu là |
 |---|---|---|
-| `on` | — | online |
-| `off` | **có** | `off_duty` → FE hiện chữ **OFF** cạnh tên |
-| `off` | không | offline (chỉ là đang không mở app) |
+| `off` | tuỳ chọn | `off_duty` → FE hiện chữ **OFF** (kèm `presenceReason` nếu có) cạnh tên. **Giữ nguyên** dù người đó mở / đóng web chat — chỉ `on` mới gỡ |
+| `on` | — | gỡ OFF → online / offline theo việc người đó **đang mở web chat hay không** (CMS không cần biết) |
+
+Đây là **trạng thái hiện tại**, không phải lịch: Chat không lưu ngày bắt đầu / kết thúc nghỉ. CMS gửi
+`off` lúc bắt đầu nghỉ / hết ca và `on` lúc đi làm lại / vào ca (gửi lại nhiều lần không sao).
 
 `actorId` không tồn tại thì **bị bỏ qua, không báo lỗi** — `updated` cho biết thực sự đổi được bao
 nhiêu. Chat phát realtime `presence` cho những người **chung nhóm** với người đó.

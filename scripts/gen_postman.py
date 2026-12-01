@@ -507,8 +507,9 @@ cms_bot = folder(
             body={"items": [
                 {"actorId": "{{actor_id}}", "status": "off", "reason": "Lịch OFF ca chiều"},
             ]},
-            desc="`status`: `on` → online; `off` **kèm `reason`** → `off_duty` (hiện chữ OFF cạnh tên); "
-                 "`off` không reason → offline. Actor không tồn tại thì bị bỏ qua, không lỗi.\n\n"
+            desc="`status`: `off` (có hoặc không `reason`) → `off_duty` (hiện chữ OFF cạnh tên, giữ nguyên khi "
+                 "người đó mở / đóng web chat); `on` → gỡ OFF, online / offline theo kết nối thật. "
+                 "Actor không tồn tại thì bị bỏ qua, không lỗi.\n\n"
                  "Chat phát event realtime `presence` cho những người **chung hội thoại** với người đó.",
             auth={"type": "noauth"},
             tests=(OK, 'pm.test("co so dong cap nhat", () => pm.expect(pm.response.json().updated).to.be.a("number"));')),
@@ -1823,9 +1824,8 @@ flow_cms = folder(
                               "reason": "Lịch OFF ca chiều"}]},
              auth={"type": "noauth"},
              desc="| `status` | `reason` | Chat hiểu là |\n|---|---|---|\n"
-                  "| `on` | — | online |\n"
-                  "| `off` | **có** | `off_duty` → FE hiện chữ **OFF** cạnh tên |\n"
-                  "| `off` | không | offline |\n\n"
+                  "| `off` | tuỳ chọn | `off_duty` → FE hiện chữ **OFF** cạnh tên, giữ nguyên khi mở / đóng web chat |\n"
+                  "| `on` | — | gỡ OFF → online / offline theo kết nối thật |\n\n"
                   "`actorId` không tồn tại thì **bị bỏ qua, không báo lỗi** — `updated` cho biết "
                   "thực sự đổi được bao nhiêu.",
              tests=(OK, 'pm.test("co updated",'

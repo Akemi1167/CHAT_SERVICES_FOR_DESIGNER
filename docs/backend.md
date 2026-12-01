@@ -228,7 +228,7 @@ Ba endpoint tài liệu ghi "chưa dùng / tuỳ chọn" nay đã có:
 | Endpoint | Hành vi |
 |---|---|
 | `POST /messages/:id/pin` | `{}` → `{ok, messageId, pinned}`; `{"pinned":false}` để bỏ ghim; ghim lại tin đã ghim không đổi gì. Cả nhóm nhận event `message` để cập nhật. Danh sách ghim: `GET /api/v1/conversations/:id/pinned`. |
-| `PUT /presence` | `{items:[{actorId,status,reason}]}` → `{updated:n}`. `on` → online; `off` **kèm `reason`** → `off_duty` (chữ OFF cạnh tên); `off` không reason → offline. Actor lạ bị bỏ qua, không lỗi. Chat phát event `presence` cho **những người chung hội thoại**. |
+| `PUT /presence` | `{items:[{actorId,status,reason}]}` → `{updated:n}`. `off` (có hoặc không `reason`) → `off_duty` (chữ OFF cạnh tên, **giữ nguyên khi mở/đóng WS**, chỉ `on` gỡ); `on` → online/offline theo kết nối thật. Actor lạ bị bỏ qua, không lỗi. Chat phát event `presence` cho **những người chung hội thoại**. |
 | `GET /attachments/:id` | Chat **không lưu file**, chỉ lưu URL do service upload/CDN cấp → trả metadata (`url`, `name`, `mimeType`, `sizeBytes`, kích thước, `messageId`, `groupId`); thêm `?redirect=true` để 302 thẳng tới URL. |
 
 - Kiểm `X-Chat-Service-Key` **constant-time**; sai → `401 {"code":"invalid_service_key",...,"retryable":false}`.

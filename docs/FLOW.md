@@ -240,7 +240,7 @@ cả khi scale ngang. Process chết thì `last_seen_at` ngừng mới và sau 9
 | `online` | 10s trước | `online` |
 | `online` | 5 phút trước | **`offline`** ← tự lành |
 | `online` | chưa bao giờ | **`offline`** |
-| `off_duty` | hôm qua | `off_duty` — **không hết hạn**, do CMS đặt theo lịch nghỉ |
+| `off_duty` | hôm qua | `off_duty` — **không hết hạn**, do CMS đặt theo lịch nghỉ; mở / đóng WebSocket **không** đổi, chỉ CMS gửi `on` mới gỡ |
 | `offline` | bất kỳ | `offline` |
 
 Hai biến trong `.env`:

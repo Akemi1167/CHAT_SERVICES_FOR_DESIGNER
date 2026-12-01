@@ -35,6 +35,10 @@ func User(u *domain.User) map[string]any {
 		"email":    u.Email,
 		"username": u.Username,
 	}
+	// Ly do OFF do CMS dat (vd "Nghi phep 01/12"): FE hien "OFF · <ly do>".
+	if u.Presence == domain.PresenceOffDuty && u.PresenceReason != "" {
+		view["presenceReason"] = u.PresenceReason
+	}
 	if u.CMSUserID != nil {
 		view["cmsUserId"] = *u.CMSUserID
 	}

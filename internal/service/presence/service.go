@@ -33,19 +33,25 @@ func New(store repository.Store, hub *realtime.Hub) *Service {
 	return &Service{store: store, hub: hub, heartbeat: domain.DefaultPresenceHeartbeat, log: slog.Default().With("component", "service.presence")}
 }
 
-// SetOnline goi khi WebSocket mo/dong. Online thi xoa ly do OFF.
+// SetOnline goi khi WebSocket mo/dong.
+//
+// OFF do CMS dat (off_duty: lich nghi, het ca...) GIU NGUYEN ca khi nguoi do mo
+// hay dong web chat — chi CMS go duoc (PUT /bot/v1/presence status "on").
+// Truoc day mo WS ghi de thanh online va xoa ly do, dong tab thi thanh offline:
+// mo web chat 1 lan la mat trang thai nghi.
 func (s *Service) SetOnline(ctx context.Context, userID uuid.UUID, online bool) error {
+	u, err := s.store.Users().GetByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if u.Presence == domain.PresenceOffDuty {
+		return nil
+	}
 	status := domain.PresenceOffline
-	reason := ""
 	if online {
 		status = domain.PresenceOnline
-	} else {
-		// Giu ly do OFF do CMS dat (vd dang nghi phep) khi nguoi dung chi dong tab.
-		if u, err := s.store.Users().GetByID(ctx, userID); err == nil && u.Presence == domain.PresenceOffDuty {
-			status, reason = u.Presence, u.PresenceReason
-		}
 	}
-	return s.set(ctx, userID, status, reason)
+	return s.set(ctx, userID, status, "")
 }
 
 // Item la mot dong trong PUT /bot/v1/presence.
@@ -68,7 +74,13 @@ func (s *Service) SetMany(ctx context.Context, items []Item) (int, error) {
 			s.log.Warn("presence: khong tim thay actor", "actor_id", actorID)
 			continue
 		}
-		if err := s.set(ctx, u.ID, statusFrom(it.Status, it.Reason), it.Reason); err != nil {
+		if statusFrom(it.Status) == domain.PresenceOffDuty {
+			err = s.set(ctx, u.ID, domain.PresenceOffDuty, strings.TrimSpace(it.Reason))
+		} else {
+			// CMS go OFF: tro ve trang thai ket noi that (CMS khong biet ai dang mo tab).
+			err = s.clearOffDuty(ctx, u.ID)
+		}
+		if err != nil {
 			s.log.Error("presence: cap nhat that bai", "actor_id", actorID, "err", err)
 			continue
 		}
@@ -77,27 +89,48 @@ func (s *Service) SetMany(ctx context.Context, items []Item) (int, error) {
 	return updated, nil
 }
 
-// statusFrom: "on" -> online; "off" kem ly do -> off_duty (hien chu OFF canh ten);
-// "off" khong ly do -> offline (chi la dong tab).
-func statusFrom(status, reason string) domain.Presence {
+// statusFrom: CMS chi bao trang thai LAM VIEC — "off" (co hay khong ly do) la
+// off_duty (hien chu OFF canh ten), con lai la het OFF. CMS khong biet ai dang
+// mo tab nen khong co nghia "offline".
+func statusFrom(status string) domain.Presence {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "on", "online":
-		return domain.PresenceOnline
-	case "off_duty", "offduty", "leave":
+	case "off", "off_duty", "offduty", "leave":
 		return domain.PresenceOffDuty
 	default:
-		if strings.TrimSpace(reason) != "" {
-			return domain.PresenceOffDuty
-		}
-		return domain.PresenceOffline
+		return domain.PresenceOnline
 	}
 }
 
+// clearOffDuty: CMS go OFF -> online / offline theo ket noi.
+//
+// Dang noi vao instance NAY thi chac chan online. Khong thi co the dang noi vao
+// instance KHAC (nhieu pod + Redis): ghi presence=online nhung last_seen_at da
+// qua PRESENCE_TTL -> LivePresence doc ra offline ngay, con heartbeat cua pod
+// giu ket noi (chi cham dong dang online) se lam tuoi lai trong <= 1 chu ky.
+// Ghi thang offline thi nguoi do ket offline toi khi mo lai tab.
+func (s *Service) clearOffDuty(ctx context.Context, userID uuid.UUID) error {
+	now := time.Now().UTC()
+	if s.hub != nil && s.hub.IsOnline(userID) {
+		return s.setAt(ctx, userID, domain.PresenceOnline, "", now, domain.PresenceOnline)
+	}
+	ttl := domain.PresenceTTL()
+	if ttl <= 0 {
+		// Tat het han: khong co cach "online nhung da cu", ghi offline.
+		return s.setAt(ctx, userID, domain.PresenceOffline, "", now, domain.PresenceOffline)
+	}
+	return s.setAt(ctx, userID, domain.PresenceOnline, "", now.Add(-ttl-time.Second), domain.PresenceOffline)
+}
+
 func (s *Service) set(ctx context.Context, userID uuid.UUID, status domain.Presence, reason string) error {
-	if err := s.store.Users().UpdatePresenceWithReason(ctx, userID, status, reason, time.Now().UTC()); err != nil {
+	return s.setAt(ctx, userID, status, reason, time.Now().UTC(), status)
+}
+
+// setAt ghi presence + last_seen_at, phat `shown` (trang thai nguoi khac nen thay).
+func (s *Service) setAt(ctx context.Context, userID uuid.UUID, status domain.Presence, reason string, seenAt time.Time, shown domain.Presence) error {
+	if err := s.store.Users().UpdatePresenceWithReason(ctx, userID, status, reason, seenAt); err != nil {
 		return err
 	}
-	s.publish(ctx, userID, status, reason)
+	s.publish(ctx, userID, shown, reason)
 	return nil
 }
 

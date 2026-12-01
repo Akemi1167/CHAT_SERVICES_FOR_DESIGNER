@@ -3294,7 +3294,7 @@
                 "presence"
               ]
             },
-            "description": "`status`: `on` → online; `off` **kèm `reason`** → `off_duty` (hiện chữ OFF cạnh tên); `off` không reason → offline. Actor không tồn tại thì bị bỏ qua, không lỗi.\n\nChat phát event realtime `presence` cho những người **chung hội thoại** với người đó.",
+            "description": "`status`: `off` (có hoặc không `reason`) → `off_duty` (hiện chữ OFF cạnh tên, giữ nguyên khi người đó mở / đóng web chat); `on` → gỡ OFF, online / offline theo kết nối thật. Actor không tồn tại thì bị bỏ qua, không lỗi.\n\nChat phát event realtime `presence` cho những người **chung hội thoại** với người đó.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"items\": [\n    {\n      \"actorId\": \"{{actor_id}}\",\n      \"status\": \"off\",\n      \"reason\": \"Lịch OFF ca chiều\"\n    }\n  ]\n}",
