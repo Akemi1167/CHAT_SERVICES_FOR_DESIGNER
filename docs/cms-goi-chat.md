@@ -388,6 +388,39 @@ curl -X POST "$CHAT_API_BASE/messages/7a5510a9-…/pin" \
 
 ---
 
+## Chat riêng với bot
+
+### `POST /dm/messages` — bot nhắn riêng cho một người
+
+Thông báo cá nhân (được gán task, nhắc nhận, trả kho, sắp / quá hạn, Drive, AI, huỷ…) — đặc tả CMS:
+`CHAT_SERVICE_UI_API.md` 3.4. Chat **tự tạo** hội thoại `dm_b_<botId>_<actorId>` ở tin đầu tiên (tên =
+`bot.name`, `type: "dm"` trong bootstrap, chỉ có user đó; user không gửi tin được), phát `reload` để FE
+thấy nhóm mới. Mỗi tin còn tạo 1 thông báo (chuông + Web Push) trỏ tới tin trong chat riêng — CMS
+**không** cần gọi thêm `/notifications`.
+
+```bash
+curl -X POST "$CHAT_API_BASE/dm/messages" \
+  -H "X-Chat-Service-Key: $CHAT_SERVICE_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{"actorId":"u_106","bot":{"id":1,"name":"Demo Designer Bot"},
+       "text":"📌 Bạn được gán task [WEB-20261126-0014](https://chat.example.com/?group=wg_…&message=m_882)\n• Tiêu đề: Banner Tết"}'
+```
+
+```json
+{ "messageId": "8c1f…", "chatId": "dm_b_1_u_106", "cardVersion": 0 }
+```
+
+| Trường | Bắt buộc | Mô tả |
+|---|---|---|
+| `actorId` | ✱ | người nhận — không có → `404 not_found` (CMS dự phòng bằng `/notifications`) |
+| `bot` | ✱ | `{ id, name }`; `id` > 0. Tên hội thoại = `bot.name` (đổi tên bot thì tin sau cập nhật) |
+| `text` / `card` | ✱ (1 trong 2) | markdown như tin thread; `card` (`abc.card/v1`) để dành |
+
+Tin trong chat riêng **không** sinh `message.created` sang CMS.
+
+---
+
 ## Thông báo
 
 ### `POST /notifications` — thông báo cho một người

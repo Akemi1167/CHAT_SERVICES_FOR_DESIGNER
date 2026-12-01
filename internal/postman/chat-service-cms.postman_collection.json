@@ -1128,6 +1128,57 @@
           ]
         },
         {
+          "name": "Tin riêng của bot cho 1 người (dm)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/bot/v1/dm/messages",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "bot",
+                "v1",
+                "dm",
+                "messages"
+              ]
+            },
+            "description": "Chat riêng với bot (CHAT_SERVICE_UI_API.md 3.4): được gán task, nhắc nhận, sắp / quá hạn, Drive, AI…\n\nLần đầu Chat **tự tạo** hội thoại `dm_b_<botId>_<actorId>` (tên = `bot.name`, chỉ có user đó), phát `reload` để FE thấy nhóm `type: \"dm\"`. Mỗi tin cũng tạo 1 thông báo (chuông + Web Push) trỏ vào tin trong chat riêng. `actorId` không có → `404` (CMS chuyển sang `/notifications`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actorId\": \"{{actor_id}}\",\n  \"bot\": {\n    \"id\": 1,\n    \"name\": \"Demo Designer Bot\"\n  },\n  \"text\": \"📌 Bạn được gán task [WEB-20261118-0006](https://chat.example.com/?group={{cms_chat_id}}&message={{card_message_id}})\\n• Tiêu đề: Banner Tết 2027\\n[Mở card đơn → Nhận task](https://chat.example.com/?group={{cms_chat_id}}&message={{card_message_id}})\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200/201 OK\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"co messageId + chatId dm\", () => { pm.expect(d).to.include.keys(\"messageId\", \"chatId\", \"cardVersion\"); pm.expect(d.chatId).to.match(/^dm_b_/); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Thông báo cho 1 người",
           "request": {
             "method": "POST",

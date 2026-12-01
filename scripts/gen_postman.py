@@ -471,6 +471,19 @@ cms_bot = folder(
             tests=(OK, 'const d = pm.response.json();',
                    'pm.test("co messageId + cardVersion + threadRootId",'
                    ' () => pm.expect(d).to.include.keys("messageId", "cardVersion", "threadRootId"));')),
+        req("Tin riêng của bot cho 1 người (dm)", "POST", "/bot/v1/dm/messages",
+            body={"actorId": "{{actor_id}}", "bot": {"id": 1, "name": "Demo Designer Bot"},
+                  "text": "📌 Bạn được gán task [WEB-20261118-0006](https://chat.example.com/?group={{cms_chat_id}}&message={{card_message_id}})\n"
+                          "• Tiêu đề: Banner Tết 2027\n"
+                          "[Mở card đơn → Nhận task](https://chat.example.com/?group={{cms_chat_id}}&message={{card_message_id}})"},
+            auth={"type": "noauth"},
+            desc="Chat riêng với bot (CHAT_SERVICE_UI_API.md 3.4): được gán task, nhắc nhận, sắp / quá hạn, Drive, AI…\n\n"
+                 "Lần đầu Chat **tự tạo** hội thoại `dm_b_<botId>_<actorId>` (tên = `bot.name`, chỉ có user đó), "
+                 "phát `reload` để FE thấy nhóm `type: \"dm\"`. Mỗi tin cũng tạo 1 thông báo (chuông + Web Push) "
+                 "trỏ vào tin trong chat riêng. `actorId` không có → `404` (CMS chuyển sang `/notifications`).",
+            tests=(OK, 'const d = pm.response.json();',
+                   'pm.test("co messageId + chatId dm", () => { pm.expect(d).to.include.keys("messageId", "chatId", "cardVersion");'
+                   ' pm.expect(d.chatId).to.match(/^dm_b_/); });')),
         req("Thông báo cho 1 người", "POST", "/bot/v1/notifications",
             body={"actorId": "{{actor_id}}", "text": "Bạn có task mới: WEB-20261118-0006",
                   "messageId": "{{card_message_id}}"},

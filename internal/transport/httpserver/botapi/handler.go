@@ -2,6 +2,8 @@ package botapi
 
 import (
 	"encoding/json"
+	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -50,6 +52,7 @@ func (h *Handler) Register(router fiber.Router) {
 	router.Post("/messages/:id/pin", h.PinMessage)
 	router.Put("/presence", h.SetPresence)
 	router.Get("/attachments/:id", h.GetAttachment)
+	router.Post("/dm/messages", h.PostDM)
 	router.Post("/notifications", h.CreateNotification)
 	router.Put("/groups/:id", h.PutGroup)
 	router.Get("/groups/:id/members", h.GroupMembers)
@@ -443,6 +446,105 @@ func (h *Handler) GetAttachment(c *fiber.Ctx) error {
 		"messageId": msg.ID.String(), "groupId": groupIDOf(msg),
 		"createdAt": att.CreatedAt,
 	})
+}
+
+// ---------------- chat rieng voi bot ----------------
+
+type dmMessageReq struct {
+	ActorID     string         `json:"actorId"`
+	Bot         *botInfo       `json:"bot"`
+	Text        string         `json:"text"`
+	Card        domain.JSONMap `json:"card"`
+	CardVersion int            `json:"cardVersion"`
+}
+
+// PostDM: CMS nhan rieng cho 1 user (duoc gan task, nhac nhan, sap / qua han,
+// Drive, AI...). Hoi thoai rieng (bot, user) tao o lan nhan dau.
+// CHAT_SERVICE_UI_API.md 3.4. Tin bot khong di outbox (khong gui message.created).
+func (h *Handler) PostDM(c *fiber.Ctx) error {
+	return h.idempotent(c, "dm.messages.post", func() (int, any, error) {
+		var req dmMessageReq
+		if err := c.BodyParser(&req); err != nil {
+			return 0, nil, apperr.Invalid("invalid_body", "Body khong hop le")
+		}
+		req.ActorID = strings.TrimSpace(req.ActorID)
+		if req.ActorID == "" {
+			return 0, nil, apperr.Invalid("actor_required", "Thieu actorId")
+		}
+		if req.Bot == nil || req.Bot.ID <= 0 {
+			return 0, nil, apperr.Invalid("bot_required", "Thieu bot.id")
+		}
+		if strings.TrimSpace(req.Text) == "" && req.Card == nil {
+			return 0, nil, apperr.Invalid("empty_message", "Phai co text hoac card")
+		}
+
+		ctx := c.UserContext()
+		user, err := h.store.Users().GetByActorID(ctx, req.ActorID)
+		if err != nil {
+			return 0, nil, err // 404 not_found -> CMS chuyen sang /notifications
+		}
+		conv, err := h.sync.EnsureBotDM(ctx, user, req.Bot.ID, req.Bot.Name)
+		if err != nil {
+			return 0, nil, err
+		}
+
+		msg, err := h.msgs.PostBot(ctx, message.BotMessageInput{
+			ConversationID: conv.ID,
+			Content:        req.Text,
+			Card:           req.Card,
+			CardVersion:    req.CardVersion,
+			BotSender:      botSender(req.Bot),
+		})
+		if err != nil {
+			return 0, nil, err
+		}
+		h.cards.Broadcast(ctx, msg, realtime.EventMessageNew)
+
+		// Chuong + Web Push nhu tin nhan rieng (truoc day CMS gui cac tin nay qua
+		// /notifications). Loi o day khong lam hong tin da luu.
+		if text := dmPreview(req.Text, req.Bot.Name); text != "" {
+			msgID := msg.ID.String()
+			if _, nerr := h.addNotification(c, notificationReq{
+				ActorID: user.ActorID, Text: text, MessageID: msgID,
+			}); nerr != nil {
+				slog.Warn("tao thong bao cho tin rieng cua bot that bai",
+					"message_id", msgID, "err", nerr)
+			}
+		}
+
+		return fiber.StatusOK, fiber.Map{
+			"messageId":   msg.ID.String(),
+			"chatId":      BotDMChatIDOf(conv),
+			"cardVersion": msg.CardVersion,
+		}, nil
+	})
+}
+
+// BotDMChatIDOf tra chatId (dm_b_<bot>_<actor>) cua hoi thoai.
+func BotDMChatIDOf(conv *domain.Conversation) string {
+	if conv.ExternalID != nil {
+		return *conv.ExternalID
+	}
+	return conv.ID.String()
+}
+
+var mdLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+
+// dmPreview: dong dau cua tin (bo ky hieu markdown) lam noi dung thong bao.
+// Tin chi co card thi lay ten bot.
+func dmPreview(text, botName string) string {
+	for _, line := range strings.Split(text, "\n") {
+		line = mdLink.ReplaceAllString(line, "$1")
+		line = strings.NewReplacer("**", "", "__", "", "`", "", "~~", "").Replace(line)
+		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#>•-* "))
+		if line != "" {
+			if r := []rune(line); len(r) > 200 {
+				line = string(r[:200]) + "…"
+			}
+			return line
+		}
+	}
+	return strings.TrimSpace(botName)
 }
 
 // ---------------- notifications ----------------

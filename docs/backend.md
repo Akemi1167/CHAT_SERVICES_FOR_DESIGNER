@@ -212,7 +212,7 @@ Chữ ký: `hex(HMAC_SHA256(CHAT_SERVICE_KEY, "<timestamp>.<rawBody>"))` tính t
 ### 8. Bot API (CMS gọi Chat)
 
 `POST /bot/v1/users/resolve` · `POST /bot/v1/messages` · `PATCH /bot/v1/messages/:id` ·
-`POST /bot/v1/messages/:id/thread` · `POST /bot/v1/messages/:id/pin` · `POST /bot/v1/notifications` ·
+`POST /bot/v1/messages/:id/thread` · `POST /bot/v1/messages/:id/pin` · `POST /bot/v1/dm/messages` · `POST /bot/v1/notifications` ·
 `PUT /bot/v1/presence` · `PUT /bot/v1/groups/:id` · `GET /bot/v1/groups/:id/members` ·
 `GET /bot/v1/attachments/:id` · `GET /bot/v1/groups?q=&source=` · `GET /bot/v1/groups/:id` ·
 `GET /bot/v1/users/:id` · `POST /bot/v1/users/batch`
@@ -294,6 +294,7 @@ gRPC `TaskService`, cờ `TASK_ENGINE_ENABLED`). Đơn/task do **CMS** sở hữ
 | `u_68` bấm `accept_task` | webhook ký HMAC hợp lệ → CMS trả card v2 → Chat áp dụng, cả nhóm thấy `cardVersion: 2` |
 | `POST forms/create_task/submit` (có `teamId`) | toast "Đã gửi yêu cầu WEB-…" |
 | `POST /bot/v1/notifications` | user nhận realtime `notification`, API đếm `unread` |
+| `POST /bot/v1/dm/messages` | lần đầu tạo nhóm `dm_b_<bot>_<actor>` (`type: "dm"`, chỉ có user đó, FE nhận `reload`), tin bot vào đó + 1 thông báo (chuông + Web Push); `actorId` lạ → `404` |
 | Gửi tin nhắn thường | CMS nhận `message.created` qua outbox |
 | `PUT /bot/v1/groups` bỏ `u_67` | `u_67` mất quyền (`403`), `u_68` vẫn xem được; `groups/refresh` trả lại đúng danh sách CMS |
 | Realtime | `u_68` nhận `message` với nút "Nhận task", `u_67` nhận cùng tin nhưng nút "Huỷ" |

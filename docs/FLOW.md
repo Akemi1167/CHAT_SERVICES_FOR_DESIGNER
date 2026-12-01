@@ -89,7 +89,7 @@ Và của cùng một nhóm:
 | Bề mặt | Ai gọi | Xác thực | Envelope | Tên field |
 |---|---|---|---|---|
 | `/api/client/v1/chat/*` (11 endpoint) | **FE** | `Authorization: Bearer <access token CMS>` | `{statusCode, code, message, element}` | **camelCase** |
-| `/bot/v1/*` (14 endpoint) | **CMS** | `X-Chat-Service-Key` | không có — JSON phẳng | camelCase |
+| `/bot/v1/*` (15 endpoint) | **CMS** | `X-Chat-Service-Key` | không có — JSON phẳng | camelCase |
 | `/api/v1/*` | Postman, CLI, service nội bộ | JWT | `{data, meta}` | snake_case |
 
 Realtime cũng có hai đường, cùng một hub:
@@ -365,6 +365,7 @@ FE không tự đoán: mỗi tin nhắn có card đều kèm `actions[]` = đún
 | Tạo đơn mới | `POST /bot/v1/messages` (kèm `card`) | **có** — không gọi thì nhóm không thấy đơn |
 | Đơn đổi trạng thái | `PATCH /bot/v1/messages/:id` (gộp card + thread + notify) | **có** |
 | Giao việc cho ai | nằm trong `notify` của `PATCH` ở trên, hoặc `POST /bot/v1/notifications` | nên |
+| Bot nhắn riêng (được gán task, nhắc nhận, sắp / quá hạn, Drive…) | `POST /bot/v1/dm/messages` `{actorId, bot, text}` — Chat tự tạo hội thoại `dm_b_<bot>_<actor>` + thông báo/push; lỗi → `POST /bot/v1/notifications` | nên |
 | Chia task thành N phần | `POST /bot/v1/messages/:cardGốc/thread` kèm `card` × (N−1) + `PATCH` card gốc — xem [Luồng G](#chia-task-card-nằm-trong-thread) | **có** |
 | Nhóm / thành viên đổi | `PUT /bot/v1/groups/:chatId` | không bắt buộc — Chat tự đồng bộ mỗi 60s, gọi để **nhanh hơn** |
 | Cần `actorId` của người chưa vào Chat | `POST /bot/v1/users/resolve` | khi cần điền `visibleTo` |
@@ -379,7 +380,7 @@ tự gửi `message.created` sang CMS.
 ```
 Tạo đơn:  CMS ──POST /bot/v1/messages {card, mentions:[người làm, TL, Trợ lý]}──► Chat
             Chat: lưu mentions → "@ bạn" (mentionCount) — KHÔNG gửi thông báo (CMS đã gửi)
-          CMS ──POST /bot/v1/notifications──► người làm, TL, Trợ lý
+          CMS ──POST /bot/v1/dm/messages──► người làm, TL, Trợ lý (chat riêng với bot; lỗi → /notifications)
 
 Nhắn @:   FE ──POST /chat/groups/:id/messages {text, mentions:["u_55"], mentionAll}──► Chat
             Chat: @all chỉ admin/trợ lý (403) · lọc thành viên · lưu · realtime `message`
