@@ -1041,13 +1041,15 @@ Phía server (worker, retry, dọn đăng ký chết): [backend.md → Web Push]
 
 ## Luồng J — Chat riêng với bot & avatar nhóm
 
-**Ai gọi**: CMS tạo nhóm / đổi avatar, bot CMS gửi tin, FE chỉ đọc.
+**Ai gọi**: bot CMS nhắn riêng / CMS đổi avatar nhóm, FE chỉ đọc.
 
 ```
-Tạo chat riêng:  CMS ──PUT /bot/v1/groups/<chatId> {type:"dm", name, avatarUrl?, botId, members:[1 người]}──► Chat
-                   (hoặc GET /workspace/groups trả nhóm có type:"dm" — Chat tự poll)
-Bot nhắc việc:   CMS ──POST /bot/v1/messages {groupId:<chatId dm>, bot, text|card}──► Chat ══► realtime `message`
-FE:              bootstrap.groups[].type = "dm" → ẩn ô nhập + "Tạo yêu cầu"; vẫn đọc / đánh dấu đọc / bấm nút card
+Bot nhắn riêng:  CMS ──POST /bot/v1/dm/messages {actorId, bot:{id,name}, text|card}──► Chat
+                   tin đầu: Chat tự tạo nhóm dm_b_<botId>_<actorId> (type "dm", chỉ có người đó)
+                            ══► `reload` {reason:"group.members_changed"} → FE gọi lại bootstrap
+                   mỗi tin: ══► realtime `message` + `notification` (chuông + Web Push)
+                   actorId lạ → 404 → CMS dự phòng POST /bot/v1/notifications
+FE:              bootstrap.groups[].type = "dm" → ẩn ô nhập + "Tạo yêu cầu"; vẫn đọc / đánh dấu đọc
 Người dùng gửi:  POST …/groups/<dm>/messages hoặc forms/:id/submit → 403 BOT_DM_READ_ONLY
 
 Đổi avatar nhóm: FE ──CMS /workspace/groups/:chatId/avatar/presign → S3 → /confirm──► CMS
@@ -1055,19 +1057,20 @@ Người dùng gửi:  POST …/groups/<dm>/messages hoặc forms/:id/submit →
                  Chat ══► `reload` {reason:"group.updated"} cho thành viên → FE gọi lại bootstrap
 ```
 
-`PUT` chỉ cần gửi field thay đổi: thiếu `type` / `avatarUrl` / `botId` / `teams` thì Chat **giữ
-nguyên** giá trị đang có. `avatarUrl: null` = gỡ avatar.
+Mỗi cặp (bot, người nhận) có **đúng 1** chat riêng; CMS **không** tạo nhóm dm bằng `PUT /bot/v1/groups`
+(sẽ ra 2 chat riêng với cùng bot). `PUT` nhóm chỉ cần gửi field thay đổi: thiếu `type` / `avatarUrl` /
+`botId` / `teams` thì Chat **giữ nguyên** giá trị đang có. `avatarUrl: null` = gỡ avatar.
 
 ```bash
-# CMS tạo chat riêng với bot cho tester (cmsUserId 6)
-curl -s -X PUT "$BASE/bot/v1/groups/dm_u6" \
+# Bot 1 nhắn riêng cho u_10
+curl -s -X POST "$BASE/bot/v1/dm/messages" \
   -H "X-Chat-Service-Key: $KEY" -H "Idempotency-Key: $(uuidgen)" -H 'Content-Type: application/json' \
-  -d '{"type":"dm","name":"Designer Bot","avatarUrl":"/api/avatars/bot.png","botId":1,
-       "members":[{"openId":"local:c2749c5b-…","cmsUserId":6,"name":"tester"}]}'
-# → {"id":"dm_u6","type":"dm","memberCount":1}
+  -d '{"actorId":"u_10","bot":{"id":1,"name":"Demo Designer Bot"},
+       "text":"📌 Bạn được gán task [WEB-20261126-0014](https://chat.example.com/?group=wg_…&message=…)\n• Tiêu đề: Banner Tết"}'
+# → {"messageId":"f0a0c489-…","chatId":"dm_b_1_u_10","cardVersion":0}
 
 # Người dùng thử gửi tin vào đó
-curl -s -X POST "$BASE/api/client/v1/chat/groups/dm_u6/messages" -H "Authorization: Bearer $TOK" \
+curl -s -X POST "$BASE/api/client/v1/chat/groups/dm_b_1_u_10/messages" -H "Authorization: Bearer $TOK" \
   -H 'Content-Type: application/json' -d '{"text":"hi bot"}'
 # → 403 {"code":"BOT_DM_READ_ONLY","message":"Chat riêng với bot chỉ nhận thông báo, không gửi tin được"}
 ```

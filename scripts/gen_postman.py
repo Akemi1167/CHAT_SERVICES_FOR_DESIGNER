@@ -498,15 +498,6 @@ cms_bot = folder(
                  "`avatarUrl: null` = gỡ avatar nhóm.",
             auth={"type": "noauth"},
             tests=(OK, 'pm.test("co memberCount", () => pm.expect(pm.response.json()).to.have.property("memberCount"));')),
-        req("Tạo chat riêng với bot (dm)", "PUT", "/bot/v1/groups/dm_{{actor_id}}",
-            body={"type": "dm", "name": "Designer Bot", "avatarUrl": "/api/avatars/bot.png", "botId": 1,
-                  "members": [{"openId": "local:designer-1", "cmsUserId": 68, "name": "Trần Designer"}]},
-            desc="`type: \"dm\"` = chat riêng giữa bot và **1 người** (nhắc nhận task, quá hạn, Drive…). "
-                 "Bot gửi tin vào đó bằng `POST /bot/v1/messages` với `groupId` = chatId này.\n\n"
-                 "Người dùng **không** gửi tin / form vào nhóm dm được: `403 BOT_DM_READ_ONLY`. "
-                 "FE thấy `bootstrap.groups[].type = \"dm\"` để ẩn ô nhập.",
-            auth={"type": "noauth"},
-            tests=(OK, 'pm.test("type = dm", () => pm.expect(pm.response.json().type).to.eql("dm"));')),
         req("Ghim tin nhắn", "POST", "/bot/v1/messages/{{card_message_id}}/pin",
             body={},
             desc="CMS ghim card/tin quan trọng. `{\"pinned\": false}` để bỏ ghim.",

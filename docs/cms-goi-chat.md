@@ -77,7 +77,7 @@ dạng `wg_<hex>`.
 | Chỉ thông báo cho ai đó | `POST /notifications` | chuông đỏ + badge của riêng người đó |
 | Đổi tên nhóm / thêm / bớt thành viên | `PUT /groups/:id` | sidebar của người liên quan tự tải lại |
 | Đổi / gỡ avatar nhóm | `PUT /groups/:id` `{avatarUrl, members}` (`null` = gỡ) | avatar mới trên sidebar + đầu nhóm |
-| Tạo chat riêng bot ↔ 1 người | `PUT /groups/:id` `{type: "dm", members: [1 người]}`, rồi `POST /messages` vào đó | nhóm "BOT" chỉ đọc trong sidebar của người đó |
+| Bot nhắn riêng 1 người (gán task, nhắc nhận, quá hạn, Drive…) | `POST /dm/messages` `{actorId, bot, text}` — Chat tự tạo chat riêng, **không** dùng `PUT /groups` | nhóm "BOT" chỉ đọc trong sidebar của người đó + chuông / Web Push |
 | Đổi họ tên / avatar / vai trò user | *(không cần gọi)* — Chat tự kéo `GET /workspace/users?updatedSince=` | tên mới trên chip @, card cũ, danh sách thành viên |
 | User mới chưa từng vào Chat | `POST /users/resolve` | có `actorId` để dùng trong `visibleTo` |
 | Ghim / bỏ ghim card quan trọng | `POST /messages/:id/pin` | card hiện ở mục đã ghim |

@@ -3228,56 +3228,6 @@
           ]
         },
         {
-          "name": "Tạo chat riêng với bot (dm)",
-          "request": {
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/bot/v1/groups/dm_{{actor_id}}",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "bot",
-                "v1",
-                "groups",
-                "dm_{{actor_id}}"
-              ]
-            },
-            "description": "`type: \"dm\"` = chat riêng giữa bot và **1 người** (nhắc nhận task, quá hạn, Drive…). Bot gửi tin vào đó bằng `POST /bot/v1/messages` với `groupId` = chatId này.\n\nNgười dùng **không** gửi tin / form vào nhóm dm được: `403 BOT_DM_READ_ONLY`. FE thấy `bootstrap.groups[].type = \"dm\"` để ẩn ô nhập.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"type\": \"dm\",\n  \"name\": \"Designer Bot\",\n  \"avatarUrl\": \"/api/avatars/bot.png\",\n  \"botId\": 1,\n  \"members\": [\n    {\n      \"openId\": \"local:designer-1\",\n      \"cmsUserId\": 68,\n      \"name\": \"Trần Designer\"\n    }\n  ]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "response": [],
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"200/201 OK\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
-                  "pm.test(\"type = dm\", () => pm.expect(pm.response.json().type).to.eql(\"dm\"));"
-                ]
-              }
-            }
-          ]
-        },
-        {
           "name": "Ghim tin nhắn",
           "request": {
             "method": "POST",
