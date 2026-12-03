@@ -39,8 +39,7 @@ func TestPostSystemEventType(t *testing.T) {
 		event realtime.EventType
 		want  realtime.EventType
 	}{
-		{"mac dinh la message", "", realtime.EventMessageNew},
-		{"dong lich su gui form", realtime.EventFormSubmitted, "form.submitted"},
+		{"tin he thong phat bang frame message", "", realtime.EventMessageNew},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -57,9 +56,8 @@ func TestPostSystemEventType(t *testing.T) {
 
 			msg, err := svc.PostSystem(ctx, SystemMessageInput{
 				ConversationID: uuid.New(),
-				Content:        "SKY · Đã gửi yêu cầu WEB-20261127-0009",
-				Metadata:       domain.JSONMap{"kind": "form_submitted"},
-				Event:          tc.event,
+				Content:        "SKY · Nhận task",
+				Metadata:       domain.JSONMap{"kind": "card_action"},
 			})
 			if err != nil {
 				t.Fatal(err)

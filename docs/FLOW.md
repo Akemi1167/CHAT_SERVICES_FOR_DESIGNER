@@ -471,7 +471,7 @@ print("nextCursor =", el["pageInfo"]["nextCursor"][:24], "| hasMore =", el["page
 
 **Lịch sử nhóm chỉ có tin gốc.** Tin trả lời trong thread (có `threadRootId`) **không** nằm
 trong danh sách này — chúng gom vào tin gốc qua `threadCount` ("N trả lời"), bấm vào mới tải
-(Luồng D). Card đơn, tin hệ thống "đã gửi yêu cầu" là tin gốc nên vẫn hiện; dòng diễn biến
+(Luồng D). Card đơn là tin gốc nên vẫn hiện; dòng diễn biến
 CMS ghi vào thread của card ("Đã giao…", tin Google Drive, "SKY · Nhận task") thì chỉ thấy
 trong thread.
 
@@ -558,7 +558,7 @@ Tin gốc giữ nguyên, chỉ `replyCount` / `threadCount` tăng → FE vẽ ba
 Khung chat chính (GET …/groups/{id}/messages)       Panel thread (bấm vào tin gốc)
 ┌──────────────────────────────────────┐            ┌──────────────────────────────────────┐
 │ [card WEB-…-0001]   💬 3 trả lời  ───┼── bấm ───► │ GET …/groups/{id}/messages            │
-│ SKY · Đã gửi yêu cầu WEB-…-0002      │            │       ?threadRootId={id tin gốc}      │
+│ [card WEB-…-0002]                    │            │       ?threadRootId={id tin gốc}      │
 │ An: Xin chào cả nhóm                 │            │ hoặc GET …/messages/{id}/replies      │
 └──────────────────────────────────────┘            │       ?mode=thread                    │
   KHÔNG có tin trả lời trong thread                  │ → tin gốc + các tin trả lời cũ → mới  │
@@ -662,9 +662,7 @@ FE  ──2──► CHAT  POST /api/client/v1/chat/forms/create_task/submit
                               (hoặc gọi riêng /thread và /notifications)
            CHAT ◄──7── CMS   200 {ok, toast, closeForm}
 
-           ok=true → CHAT ghi 1 tin system vào nhóm (thread nếu có threadRootId):
-               "SKY · Đã gửi yêu cầu WEB-…"  metadata.kind="form_submitted" {form_id, values, toast}
-               ══► realtime "form.submitted"  (KHÔNG phải "message" — FE có thể bỏ qua)
+           ok=true → CHAT KHÔNG ghi tin nào vào nhóm (card đơn ở bước 5 là dấu hiệu đã tạo)
 
 FE  ◄──8── CHAT  {statusCode:200, element:{ok, toast, closeForm}}
 ```
@@ -1087,7 +1085,7 @@ curl -s -X POST "$BASE/api/client/v1/chat/groups/dm_b_1_u_10/messages" -H "Autho
 
 | | Tin **gốc** của nhóm | Tin **trong thread** |
 |---|---|---|
-| Là gì | tin không có `threadRootId` (tin thường, card đơn, "đã gửi yêu cầu") | tin có `threadRootId` = id tin gốc (trả lời trong thread, diễn biến đơn, Drive, card phần) |
+| Là gì | tin không có `threadRootId` (tin thường, card đơn) | tin có `threadRootId` = id tin gốc (trả lời trong thread, diễn biến đơn, Drive, card phần) |
 | Lấy danh sách | `GET /groups/{id}/messages` (mặc định **chỉ** tin gốc) | `GET /groups/{id}/messages?threadRootId={rootId}` hoặc `GET /messages/{rootId}/replies?mode=thread` |
 | Thứ tự / phân trang | mới → cũ, `cursor` cuộn lên | `?threadRootId=`: tin trong thread **kèm tin gốc**, mới → cũ, `cursor` như nhóm; `replies?mode=thread`: `root` riêng + `replies` cũ → mới |
 | Mốc đã đọc | `conversation_members.last_read_at` (1 mốc / người / nhóm) | `thread_reads` (1 mốc / người / thread) |

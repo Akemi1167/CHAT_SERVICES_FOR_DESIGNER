@@ -31,10 +31,6 @@ const (
 	EventConversationCreated EventType = "reload"
 	EventConversationUpdated EventType = "reload"
 	EventBotSubmissionStored EventType = "bot.submission.stored"
-	// form.submitted: dong lich su "SKY · Da gui yeu cau WEB-..." sau khi CMS nhan form.
-	// Payload la tin he thong (nhu `message`) nhung tach ten de FE khong ve nhu tin chat moi
-	// — card don se toi ngay sau bang frame `message`.
-	EventFormSubmitted EventType = "form.submitted"
 )
 
 // Event la don vi duoc broadcast. Recipients = danh sach user can nhan.

@@ -694,8 +694,6 @@ type SystemMessageInput struct {
 	Metadata       domain.JSONMap
 	// ActorID != nil: hien ten nguoi thao tac nhung van la tin he thong.
 	ActorID *uuid.UUID
-	// Event: ten frame realtime; rong = `message` (vd card.Service dung `form.submitted`).
-	Event realtime.EventType
 }
 
 // PostSystem tao tin nhan he thong (sender_type = system) va broadcast realtime.
@@ -731,11 +729,7 @@ func (s *Service) PostSystem(ctx context.Context, in SystemMessageInput) (*domai
 	if err != nil {
 		return nil, err
 	}
-	event := in.Event
-	if event == "" {
-		event = realtime.EventMessageNew
-	}
-	s.hub.Publish(ctx, realtime.NewEvent(event, in.ConversationID.String(), recipients, msg))
+	s.hub.Publish(ctx, realtime.NewEvent(realtime.EventMessageNew, in.ConversationID.String(), recipients, msg))
 	return msg, nil
 }
 

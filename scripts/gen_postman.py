@@ -990,9 +990,7 @@ flow = folder(
                   "Lỗi hay gặp: `\"Chọn tổ thực hiện thuộc nhóm này\"` — `teamId` không thuộc nhóm. "
                   "Bước 2.1 đã lấy đúng tổ vào `team_id_cms`; nếu nhóm không có tổ nào thì biến rỗng "
                   "và bước này sẽ bị từ chối.\n\n"
-                  "**Bước này chỉ ghi một tin system** (`metadata.kind = \"form_submitted\"`) vào nhóm khi CMS "
-                  "trả `ok` — realtime là frame **`form.submitted`** (không phải `message`), FE có thể bỏ qua. "
-                  "Card đơn đến từ 4.3.",
+                  "**Bước này không tạo tin nào trong nhóm** — chỉ trả `toast`. Card đơn đến từ 4.3.",
              tests=('pm.test("200 / 400 (chua bat CMS) / 403 (khong thuoc nhom)",'
                     ' () => pm.expect(pm.response.code).to.be.oneOf([200, 400, 403]));',
                     'if (pm.response.code === 200) {',
@@ -1360,7 +1358,6 @@ duoc bam.
 | `presence` | nguoi chung nhom doi trang thai | `actorId`, `userId`, `presence`, `online`, `reason` |
 | `notification` | CMS tao thong bao cho minh, HOAC minh bi nhac @ (muc 3.6) | `id`, `text`, `read`, `createdAt`, `messageId`, `conversationId`, `groupId`, `threadRootId`, `payload` |
 | `user` | ho so nguoi chung nhom doi tren CMS (ho ten, username, avatar, vai tro) | `userId`, `actorId`, `name`, `username`, `avatarUrl`, `role`, `status` — cap nhat ten tren chip @ |
-| `form.submitted` | CMS vua nhan form tao yeu cau | tin he thong "SKY · Đã gửi yêu cầu WEB-..." (`type: "system"`, `metadata.kind: "form_submitted"`). Khong phai tin chat — co the bo qua; card don toi bang `message` |
 | `reload` | nhom doi -> tai lai danh sach | `reason` (`group.members_changed` khi them/bot thanh vien, `group.updated` khi doi ten/cms_info), `conversationId`, `chatId`. **Khong doi gi thi khong ban** — khong phai moi 60s mot lan |
 
 ### 3.6 notification - bi nhac ten (@)

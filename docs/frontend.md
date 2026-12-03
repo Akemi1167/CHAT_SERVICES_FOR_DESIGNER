@@ -577,7 +577,7 @@ Card do backend dựng; **FE chỉ render, không tự suy luận quyền**.
 | Trường | Bắt buộc | Ghi chú |
 |---|---|---|
 | `context.groupId` | ✔ | `wg_…` hoặc UUID nhóm; người gửi phải là thành viên (không thì `403`) |
-| `context.threadRootId` | | UUID tin gốc — gửi từ trong thread thì tin `form_submitted` ghi vào thread đó |
+| `context.threadRootId` | | UUID tin gốc — gửi từ trong thread (chuyển nguyên sang CMS) |
 | `values.kind` | | `"task"` — nên gửi như spec CMS (6.2) |
 | `values.teamId` | ✔ (CMS) | tổ thực hiện, từ `groups[].cms.teams[].id` |
 | `values.normItemId` | | hạng mục định mức (id của CMS) |
@@ -593,15 +593,8 @@ Cột "Bắt buộc (CMS)" là CMS kiểm — Chat **không** kiểm `values`, c
 cả field FE thêm sau này) sang `form.submit.values`. Thiếu/sai thì CMS trả `toast.type: "error"`
 + `closeForm: false`.
 
-CMS trả `ok: true` → server ghi 1 tin `type: "system"` vào nhóm (vào thread nếu gửi
-`context.threadRootId`): `text` = `"<tên> · <toast.text>"`, `metadata.kind = "form_submitted"`,
-kèm `form_id`, `values`, `toast`. Card đơn vẫn tới **sau**, khi CMS gọi `POST /bot/v1/messages`.
-
-Realtime: dòng này tới bằng frame **`form.submitted`** (không phải `message`) — payload cùng hình dạng
-một tin nhắn. FE có thể bỏ qua frame này (toast đã hiện từ response của submit, card đơn tới bằng
-`message`), hoặc vẽ thành dòng hệ thống nhỏ. Tin vẫn được **lưu** trong lịch sử nhóm: `GET
-/groups/:id/messages` trả nó với `type: "system"`, `metadata.kind: "form_submitted"` — lọc theo đó
-nếu không muốn hiện trong timeline.
+CMS trả `ok: true` → **Chat không ghi tin nào vào nhóm**: toast lấy từ response của submit, card
+đơn tới **sau** bằng frame `message`, khi CMS gọi `POST /bot/v1/messages`. (trước 03/12/2026 còn ghi dòng `"<tên> · Đã gửi yêu cầu WEB-…"` — tin cũ có `type: "system"`, `metadata.kind: "form_submitted"` vẫn nằm trong lịch sử; FE nên ẩn).
 
 `teamId` **phải là tổ thuộc nhóm đang mở** — lấy từ `bootstrap` → `groups[].cms.teams[].id`,
 đừng hardcode. Gửi tổ không thuộc nhóm thì CMS từ chối:
@@ -690,7 +683,6 @@ Nhận `ready` là kết nối thành công — **frame này nói rõ tab đang 
 | `typing` | người khác đang nhập (không gửi lại cho chính mình) |
 | `presence` | `{user_id, actor_id, presence: "online"\|"offline"\|"off_duty", reason, online}` — `off_duty` là nghỉ theo lịch (hiện chữ OFF cạnh tên), kèm `reason` |
 | `notification` | thông báo riêng cho mình: `{id, text, read, createdAt, messageId, conversationId, groupId, threadRootId}` — có `threadRootId` thì mở thread đó rồi cuộn tới `messageId` (card của một phần khi chia task) |
-| `form.submitted` | dòng hệ thống "SKY · Đã gửi yêu cầu WEB-…" sau khi CMS nhận form (payload = tin `type: "system"`, `metadata.kind: "form_submitted"`). Không phải tin chat — có thể bỏ qua |
 | `reload` | cần gọi lại `bootstrap`/danh sách nhóm. `reason`: `group.members_changed` (được thêm/gỡ khỏi nhóm), `group.updated` (tên / avatar / loại nhóm đổi), `group.pinned` (mình ghim / bỏ ghim ở tab khác) |
 
 Luồng gửi lạc quan chuẩn:
@@ -903,7 +895,6 @@ host lạ hoặc > 10 tệp → frame `error` (`invalid_attachment_url` / `attac
 | `message.read` | có người đọc tin | `{conversation_id, message_id, thread_root_id, user_id, seen_at}` (`thread_root_id` null = đọc trong nhóm) |
 | `typing` | người khác đang nhập (không gửi lại cho chính người đó) | `{conversation_id, user_id, typing}` |
 | `user` | hồ sơ người chung nhóm đổi trên CMS (họ tên, username, avatar, vai trò) | `{user_id, actor_id, name, username, avatar_url, role, status}` |
-| `form.submitted` | CMS vừa nhận form tạo yêu cầu (dòng "SKY · Đã gửi yêu cầu WEB-…") | object message (`type: "system"`, `metadata.kind: "form_submitted"`) — **không** đến bằng `message.new` |
 | `presence` | user đổi trạng thái (mở/đóng WebSocket, hoặc CMS báo lịch OFF) | `{user_id, actor_id, presence: "online"\|"offline"\|"off_duty", reason, online}` — chỉ gửi cho người **chung hội thoại** |
 | `conversation.created` / `conversation.updated` | được thêm vào nhóm, nhóm đổi thành viên | object conversation |
 | `bot.submission.stored` | bot đã lưu 1 mẫu | object submission |

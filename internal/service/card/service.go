@@ -89,26 +89,8 @@ func (s *Service) SubmitForm(ctx context.Context, in SubmitFormInput) (*Result, 
 		return nil, apperr.Internal("cms_unreachable", "Khong gui duoc yeu cau sang CMS, thu lai sau").Wrap(err)
 	}
 
-	if resp.OK {
-		// Ghi lai trong lich su nhom: CMS da nhan form (card task se toi sau qua Bot API).
-		meta := domain.JSONMap{
-			"kind":    HistoryFormSubmitted,
-			"form_id": in.FormID,
-			"values":  map[string]any(in.Values),
-		}
-		if resp.Toast != nil {
-			meta["toast"] = map[string]any{"type": resp.Toast.Type, "text": resp.Toast.Text}
-		}
-		s.recordHistory(ctx, message.SystemMessageInput{
-			ConversationID: in.ConversationID,
-			ThreadID:       in.ThreadID,
-			Content:        formHistoryText(actor.DisplayName, in.FormID, resp.Toast),
-			ActorID:        &in.ActorID,
-			Metadata:       meta,
-			// Frame rieng: FE khong ve nhu tin chat moi (card don toi ngay sau qua `message`).
-			Event: realtime.EventFormSubmitted,
-		})
-	}
+	// Khong ghi dong "SKY · Da gui yeu cau WEB-..." vao nhom nua: toast da co trong
+	// response, card don toi ngay sau qua Bot API (POST /bot/v1/messages).
 	return &Result{OK: resp.OK, Toast: resp.Toast, CloseForm: resp.CloseForm}, nil
 }
 
@@ -282,10 +264,8 @@ func (s *Service) Broadcast(ctx context.Context, msg *domain.Message, evType rea
 }
 
 // metadata.kind cua dong lich su Chat tu ghi (FE dung de hien kieu rieng neu muon).
-const (
-	HistoryFormSubmitted = "form_submitted"
-	HistoryCardAction    = "card_action"
-)
+// "form_submitted" (dong "Da gui yeu cau") da bo tu 03/12/2026 — tin cu van con trong lich su.
+const HistoryCardAction = "card_action"
 
 // recordHistory ghi 1 tin he thong vao nhom. Loi chi log: CMS da xu ly xong,
 // khong duoc bao that bai cho UI chi vi khong ghi duoc lich su.
@@ -296,14 +276,6 @@ func (s *Service) recordHistory(ctx context.Context, in message.SystemMessageInp
 	if _, err := s.poster.PostSystem(ctx, in); err != nil {
 		s.log.Error("ghi lich su vao nhom that bai", "kind", in.Metadata["kind"], "err", err)
 	}
-}
-
-// formHistoryText: uu tien cau CMS tra trong toast (co ma yeu cau), khong co thi ghi chung chung.
-func formHistoryText(name, formID string, toast *cms.Toast) string {
-	if toast != nil && toast.Text != "" {
-		return fmt.Sprintf("%s · %s", name, toast.Text)
-	}
-	return fmt.Sprintf("%s · da gui form %s", name, formID)
 }
 
 // actionLabel lay chu tren nut (text/label) de dong lich su de doc, khong co thi dung ten action.
