@@ -330,6 +330,9 @@ mà **không phải sửa gì ở tầng chat** — chỉ cần một worker đ�
 Hỗ trợ cả `key=value` (có `"..."` cho giá trị chứa khoảng trắng) và JSON object.
 Giá trị số/bool được tự nhận kiểu đúng khi lưu `jsonb`.
 
+`@xxx` ở đầu tin **chỉ là lệnh bot khi có bot đang bật slug `xxx`** (bảng `bots`). Còn lại — vd
+`@tester1` (nhắc tên người) hay bot đã tắt — là tin thường, bot **không** trả lời "Bot không tồn tại".
+
 **b) Submit từ form** — FE lấy schema qua `GET /api/v1/bots/bot/templates`, render form, rồi gửi:
 
 - WS: frame `template.send`

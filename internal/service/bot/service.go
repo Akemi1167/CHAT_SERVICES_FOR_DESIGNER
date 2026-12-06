@@ -53,6 +53,23 @@ func Detect(content string) (string, bool) {
 	return m.Slug, true
 }
 
+// IsBot: co bot DANG BAT mang slug nay khong. "@tester1 ..." la nhac ten nguoi,
+// chi "@<slug bot that> ..." moi la lenh goi bot.
+func (s *Service) IsBot(ctx context.Context, slug string) (bool, error) {
+	slug = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(slug), "@"))
+	if slug == "" {
+		return false, nil
+	}
+	_, err := s.store.Bots().GetBotBySlug(ctx, slug)
+	if err == nil {
+		return true, nil
+	}
+	if apperr.From(err).Kind == apperr.KindNotFound {
+		return false, nil
+	}
+	return false, err
+}
+
 // Dispatch chay handler cua bot. Tra (nil, nil) neu noi dung khong goi bot nao.
 func (s *Service) Dispatch(ctx context.Context, in DispatchInput) (*Result, error) {
 	slug := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(in.Slug), "@"))

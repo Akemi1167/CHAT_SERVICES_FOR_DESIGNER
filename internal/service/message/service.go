@@ -132,10 +132,19 @@ func (s *Service) Send(ctx context.Context, in SendInput) (*SendResult, error) {
 	}
 
 	// 2) Xac dinh co goi bot khong.
+	// - botSlug truyen tay (form FE) => luon goi bot (sai slug thi bot bao loi).
+	// - "@xxx" o dau noi dung => chi la lenh bot khi co bot that slug xxx; con lai
+	//   (vd "@tester1" = nhac ten nguoi) la tin thuong, khong sinh tin loi cua bot.
 	botSlug := strings.TrimPrefix(strings.TrimSpace(in.BotSlug), "@")
 	if botSlug == "" {
 		if slug, ok := bot.Detect(content); ok {
-			botSlug = slug
+			isBot, err := s.bots.IsBot(ctx, slug)
+			if err != nil {
+				return nil, err
+			}
+			if isBot {
+				botSlug = slug
+			}
 		}
 	}
 	if botSlug != "" {
