@@ -287,7 +287,13 @@ có API riêng**: trang đầu nằm sẵn trong `GET /api/client/v1/chat/bootst
 GET /bootstrap                              → me, groups, pinnedChats, chats (trang đầu), chatsPageInfo, notifications…
 GET /bootstrap?chatCursor=<nextCursor>      → CHỈ {chats, chatsPageInfo} (không tải lại nhóm / thông báo)
     &chatLimit=20                             mặc định 20, tối đa 100
+    &chatTypes=group                          lọc dòng: group | thread | group,thread (bỏ trống = cả hai)
 ```
+
+**Lọc loại dòng (`chatTypes`)**: `chatTypes=group` → `chats` chỉ có nhóm (bỏ hết dòng `type: "thread"`);
+`thread` → chỉ thread. Bỏ trống / `all` = cả hai như cũ. Giá trị lạ → `400 INVALID_CHAT_TYPE`.
+Đang lọc thì **mọi trang `chatCursor` phải gửi lại đúng `chatTypes`** (cursor không nhớ bộ lọc).
+Không ảnh hưởng `groups` / `pinnedChats` (vốn chỉ có nhóm).
 
 `chatsPageInfo.hasMore = false` → hết, ngừng lazy load. `groups` vẫn trả đủ (thành viên, `cms.teams`)
 để tra cứu — **vẽ thanh bên bằng `pinnedChats` + `chats`**, không phải `groups`.
@@ -1545,7 +1551,7 @@ Mốc đọc nhóm và thread độc lập — chi tiết: [Đọc tin nhóm và
 | Mở thread | `GET /chat/groups/{id}/messages?threadRootId={root}` (hoặc `GET /chat/messages/{root}/replies?mode=thread`) → `POST /chat/groups/{id}/read` `{messageId: <tin mới nhất trong thread>}` (chỉ thread về 0) |
 | Gửi ảnh / video / tệp | `POST /chat/groups/{id}/uploads/presign` → PUT S3 → WS `message.send` `{attachments:[attachment], threadRootId?}` ([Upload tệp](#upload-tệp)) |
 | Tab Tệp / Ảnh của nhóm | `GET /chat/groups/{id}/attachments?kind=media\|file` → cuộn tiếp `?cursor=<nextCursor>` ([Tab Tệp / Ảnh](#tab-tệp--ảnh-của-nhóm-xem-lại-tệp-đã-gửi)) |
-| Thanh bên (nhóm + thread kiểu Lark) | `GET /chat/bootstrap` → `pinnedChats` (trên cùng) + `chats`; cuộn tiếp `?chatCursor=` |
+| Thanh bên (nhóm + thread kiểu Lark) | `GET /chat/bootstrap` → `pinnedChats` (trên cùng) + `chats`; cuộn tiếp `?chatCursor=`; chỉ nhóm: thêm `chatTypes=group` (gửi lại ở mọi trang) |
 | Nhóm `type: "dm"` (chat riêng với bot) | chỉ đọc: ẩn ô nhập + "Tạo yêu cầu" (server trả `403 BOT_DM_READ_ONLY`) |
 | Mở chi tiết đơn theo mã | `GET /chat/cards/{code}` → card + `links` (Drive) + `activity` + `discussion` |
 | Tạo yêu cầu | `POST /chat/forms/create_task/submit` |

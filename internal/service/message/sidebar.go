@@ -2,11 +2,14 @@ package message
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/abc-workspace/chat-service/internal/domain"
+	"github.com/abc-workspace/chat-service/internal/pkg/apperr"
 	"github.com/abc-workspace/chat-service/internal/pkg/paging"
 	"github.com/abc-workspace/chat-service/internal/repository"
 )
@@ -40,9 +43,10 @@ type SidebarItem struct {
 // unread nhom, unread thread) + 1 query moi NHOM khac nhau — khong N+1 theo so dong.
 //
 // Nhom nguoi xem da ghim KHONG nam o day — lay rieng bang ListPinnedSidebar.
-func (s *Service) ListSidebar(ctx context.Context, actorID uuid.UUID, p paging.Page) ([]SidebarItem, paging.PageInfo, error) {
+// kinds rong = nhom + thread; [SidebarGroup] = chi nhom.
+func (s *Service) ListSidebar(ctx context.Context, actorID uuid.UUID, kinds []repository.SidebarKind, p paging.Page) ([]SidebarItem, paging.PageInfo, error) {
 	rows, err := s.store.Messages().ListSidebar(ctx,
-		repository.SidebarFilter{UserID: actorID, ExcludePinnedGroups: true}, p)
+		repository.SidebarFilter{UserID: actorID, ExcludePinnedGroups: true, Kinds: kinds}, p)
 	if err != nil {
 		return nil, paging.PageInfo{}, err
 	}
@@ -150,6 +154,27 @@ func (s *Service) buildSidebar(ctx context.Context, actorID uuid.UUID, rows []re
 			}
 		}
 		out = append(out, item)
+	}
+	return out, nil
+}
+
+// ParseSidebarKinds doc ?chatTypes= (cach nhau dau phay): group, thread.
+// Rong / "all" = ca hai (mac dinh cu).
+func ParseSidebarKinds(raw string) ([]repository.SidebarKind, error) {
+	var out []repository.SidebarKind
+	for part := range strings.SplitSeq(raw, ",") {
+		k := repository.SidebarKind(strings.ToLower(strings.TrimSpace(part)))
+		switch k {
+		case "", "all":
+			continue
+		case repository.SidebarGroup, repository.SidebarThread:
+			if !slices.Contains(out, k) {
+				out = append(out, k)
+			}
+		default:
+			return nil, apperr.Invalid("invalid_chat_type", "chatTypes chi nhan group, thread").
+				WithDetail("chatType", string(k))
+		}
 	}
 	return out, nil
 }

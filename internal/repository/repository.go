@@ -37,6 +37,8 @@ type SidebarFilter struct {
 	// ExcludePinnedGroups: bo nhom nguoi nay da ghim (chung nam o danh sach ghim rieng,
 	// xem ListPinnedSidebar) — tranh hien 2 lan.
 	ExcludePinnedGroups bool
+	// Kinds rong = ca nhom lan thread; vd [SidebarGroup] = chi nhom (bo thread).
+	Kinds []SidebarKind
 }
 
 type SidebarKind string

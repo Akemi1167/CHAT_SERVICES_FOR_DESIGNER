@@ -569,6 +569,7 @@ cms_client = folder(
     "(`text`, `replyToId`, `threadRootId`, `clientMsgId`).",
     [
         req("Bootstrap", "GET", "/api/client/v1/chat/bootstrap",
+            query=[("chatTypes", "group", True)],
             desc="Tất cả thứ FE cần khi mở app: `me`, `groups` (chỉ nhóm mình là thành viên, "
                  "kèm `members` + `sources`/`teamCodes`), `pinnedChats` (nhóm mình đã ghim, ghim gần nhất "
                  "trước), `chats` (thanh bên kiểu Lark: nhóm + thread trộn chung, trang đầu, **không gồm "
@@ -579,7 +580,10 @@ cms_client = folder(
                  "`threadMentionCount` (tổng mọi thread của nhóm, đếm riêng), `canMentionAll` (hiện dòng `@all`), "
                  "`pinned` / `pinnedAt`. `members[]` có `actorId`, `name`, `username`, `avatarUrl` — "
                  "dùng cho popup gợi ý khi gõ `@`.\n\n"
-                 "Trang sau: `?chatCursor=<chatsPageInfo.nextCursor>` (xem request lazy load).",
+                 "Trang sau: `?chatCursor=<chatsPageInfo.nextCursor>` (xem request lazy load).\n\n"
+                 "`chatTypes` (tuỳ chọn): lọc dòng của `chats` — `group` = chỉ nhóm (bỏ dòng thread), "
+                 "`thread` = chỉ thread, `group,thread` hoặc bỏ trống = cả hai (mặc định). Sai → "
+                 "`400 INVALID_CHAT_TYPE`. Không ảnh hưởng `groups` / `pinnedChats`.",
             auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
             tests=(OK, 'const el = pm.response.json().element;',
                    'pm.test("co me + groups", () => pm.expect(el).to.include.all.keys(["me","groups","pinnedChats","chats","chatsPageInfo","notifications","unreadNotifications"]));',
@@ -687,11 +691,12 @@ cms_client = folder(
             tests=('pm.test("200 (token thuoc nhom) hoac 403 (token khong thuoc nhom)",'
                    ' () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 403]));',)),
         req("Bootstrap · trang thanh bên tiếp (lazy load)", "GET", "/api/client/v1/chat/bootstrap",
-            query=[("chatCursor", "{{chat_cursor}}"), ("chatLimit", "20")],
+            query=[("chatCursor", "{{chat_cursor}}"), ("chatLimit", "20"), ("chatTypes", "group", True)],
             desc="Thanh bên kiểu Lark: `chats` = **nhóm và thread trộn chung**, hoạt động gần nhất trước. "
                  "Trang đầu nằm sẵn trong `bootstrap`; cuộn xuống thì gọi lại với "
                  "`chatCursor = chatsPageInfo.nextCursor`.\n\n"
                  "Có `chatCursor` → **chỉ trả `chats` + `chatsPageInfo`**, không tải lại nhóm / thông báo.\n\n"
+                 "Đang lọc `chatTypes` thì trang sau phải gửi **lại đúng `chatTypes`** (cursor không nhớ bộ lọc).\n\n"
                  "Mỗi dòng: `type` (`group`|`thread`), `id`, `title`, `preview` (\"Người gửi: nội dung\"), "
                  "`lastActivityAt`, `lastMessage`, `group` (có `type`, `avatarUrl`). Nhóm thêm "
                  "`unreadCount`, `mentionCount`, `pinned`, `pinnedAt`; thread thêm `root`, `threadCount`, "

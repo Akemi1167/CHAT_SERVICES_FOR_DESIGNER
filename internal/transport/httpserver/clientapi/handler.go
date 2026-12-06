@@ -99,8 +99,13 @@ func (h *Handler) Bootstrap(c *fiber.Ctx) error {
 	}
 	ctx := c.UserContext()
 
+	// chatTypes=group: thanh ben chi co nhom (bo dong thread). Trang sau phai gui lai cung chatTypes.
+	chatTypes, err := message.ParseSidebarKinds(c.Query("chatTypes"))
+	if err != nil {
+		return fail(c, err)
+	}
 	chatCursor := strings.TrimSpace(c.Query("chatCursor"))
-	chats, chatsPage, err := h.chatsPage(c, me,
+	chats, chatsPage, err := h.chatsPage(c, me, chatTypes,
 		paging.Normalize(chatCursor, int32(c.QueryInt("chatLimit", defaultChatLimit))))
 	if err != nil {
 		return fail(c, err)
@@ -439,8 +444,8 @@ func (h *Handler) Replies(c *fiber.Ctx) error {
 //
 //	type=group  : bam vao -> GET /groups/:id/messages
 //	type=thread : bam vao -> GET /groups/:group.id/messages?threadRootId=<id>
-func (h *Handler) chatsPage(c *fiber.Ctx, me *domain.User, p paging.Page) ([]fiber.Map, fiber.Map, error) {
-	items, info, err := h.msgs.ListSidebar(c.UserContext(), me.ID, p)
+func (h *Handler) chatsPage(c *fiber.Ctx, me *domain.User, kinds []repository.SidebarKind, p paging.Page) ([]fiber.Map, fiber.Map, error) {
+	items, info, err := h.msgs.ListSidebar(c.UserContext(), me.ID, kinds, p)
 	if err != nil {
 		return nil, nil, err
 	}

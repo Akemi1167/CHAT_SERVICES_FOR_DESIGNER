@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,6 +75,20 @@ func (r *MessageRepo) ListSidebar(ctx context.Context, f repository.SidebarFilte
 		pinFilter = " AND my.pinned_at IS NULL"
 	}
 
+	// Chi chay CTE cua loai duoc chon: bo thread thi khong phai gom tin trong thread.
+	withThreads := len(f.Kinds) == 0 || slices.Contains(f.Kinds, repository.SidebarThread)
+	withGroups := len(f.Kinds) == 0 || slices.Contains(f.Kinds, repository.SidebarGroup)
+	var union []string
+	if withThreads {
+		union = append(union, "SELECT * FROM threads")
+	}
+	if withGroups {
+		union = append(union, "SELECT * FROM groups")
+	}
+	if len(union) == 0 {
+		return nil, nil
+	}
+
 	q := `
 WITH my AS (
 	SELECT conversation_id, pinned_at FROM conversation_members
@@ -117,7 +132,7 @@ groups AS (
 	  FROM conversations c
 	  JOIN my ON my.conversation_id = c.id` + pinFilter + `
 )
-SELECT * FROM (SELECT * FROM threads UNION ALL SELECT * FROM groups) f
+SELECT * FROM (` + strings.Join(union, " UNION ALL ") + `) f
 ` + cursor + `
  ORDER BY f.last_activity_at DESC, f.id DESC
  LIMIT @limit`
