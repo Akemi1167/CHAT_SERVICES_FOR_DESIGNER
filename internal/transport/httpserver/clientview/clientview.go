@@ -319,25 +319,52 @@ func camel(s string) string {
 // nen ra snake_case, lech voi request va moi truong khac cua be mat nay).
 func Attachments(in []domain.Attachment) []map[string]any {
 	out := make([]map[string]any, 0, len(in))
-	for _, a := range in {
-		item := map[string]any{
-			"id":        a.ID.String(),
-			"messageId": a.MessageID.String(),
-			"kind":      a.Kind,
-			"url":       a.URL,
-			"name":      a.Name,
-			"mimeType":  a.MimeType,
-			"sizeBytes": a.SizeBytes,
-			"createdAt": a.CreatedAt,
-		}
-		if a.Width > 0 || a.Height > 0 {
-			item["width"] = a.Width
-			item["height"] = a.Height
-		}
-		if a.DurationMs > 0 {
-			item["durationMs"] = a.DurationMs
-		}
-		out = append(out, item)
+	for i := range in {
+		out = append(out, Attachment(&in[i]))
 	}
 	return out
+}
+
+// Attachment: 1 tep dinh kem (camelCase).
+func Attachment(a *domain.Attachment) map[string]any {
+	item := map[string]any{
+		"id":        a.ID.String(),
+		"messageId": a.MessageID.String(),
+		"kind":      a.Kind,
+		"url":       a.URL,
+		"name":      a.Name,
+		"mimeType":  a.MimeType,
+		"sizeBytes": a.SizeBytes,
+		"createdAt": a.CreatedAt,
+	}
+	if a.Width > 0 || a.Height > 0 {
+		item["width"] = a.Width
+		item["height"] = a.Height
+	}
+	if a.DurationMs > 0 {
+		item["durationMs"] = a.DurationMs
+	}
+	return item
+}
+
+// GroupFile: 1 dong cua tab "Tep / Anh" = tep + nguoi gui / luc gui cua tin chua no
+// (FE bam vao nhay toi tin qua messageId).
+func GroupFile(a *domain.Attachment, m *domain.Message) map[string]any {
+	item := Attachment(a)
+	item["sentAt"] = a.CreatedAt
+	if m == nil {
+		return item
+	}
+	item["sentAt"] = m.CreatedAt
+	item["senderType"] = string(m.SenderType)
+	if m.SenderID != nil {
+		item["senderId"] = m.SenderID.String()
+	}
+	if m.Sender != nil {
+		item["sender"] = User(m.Sender)
+	}
+	if m.BotSender != nil {
+		item["bot"] = map[string]any(m.BotSender)
+	}
+	return item
 }

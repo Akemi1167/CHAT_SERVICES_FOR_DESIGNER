@@ -340,6 +340,50 @@ func (h *MessageHandler) ListPinned(c *fiber.Ctx) error {
 	return httpresp.OK(c, items)
 }
 
+// groupFile: 1 dong tab tep cua nhom (/api/v1, snake_case).
+type groupFile struct {
+	domain.Attachment
+	SentAt     time.Time    `json:"sent_at"`
+	SenderType string       `json:"sender_type,omitempty"`
+	SenderID   *uuid.UUID   `json:"sender_id,omitempty"`
+	Sender     *domain.User `json:"sender,omitempty"`
+}
+
+// ListAttachments: tep da gui o tin goc cua hoi thoai (khong tinh thread), moi nhat truoc.
+// ?kind=media|file|image,video,... ?cursor= ?limit=
+func (h *MessageHandler) ListAttachments(c *fiber.Ctx) error {
+	id, err := middleware.Identity(c)
+	if err != nil {
+		return httpresp.Fail(c, err)
+	}
+	convID, err := convIDParam(c, h.store)
+	if err != nil {
+		return httpresp.Fail(c, err)
+	}
+	kinds, err := message.ParseAttachmentKinds(c.Query("kind"))
+	if err != nil {
+		return httpresp.Fail(c, err)
+	}
+	items, info, err := h.msgs.ListAttachments(c.UserContext(), message.ListAttachmentsInput{
+		ActorID: id.UserID, ConversationID: convID, Kinds: kinds,
+	}, pageFromQuery(c))
+	if err != nil {
+		return httpresp.Fail(c, err)
+	}
+	out := make([]groupFile, 0, len(items))
+	for _, it := range items {
+		f := groupFile{Attachment: it.Attachment, SentAt: it.Attachment.CreatedAt}
+		if m := it.Message; m != nil {
+			f.SentAt = m.CreatedAt
+			f.SenderType = string(m.SenderType)
+			f.SenderID = m.SenderID
+			f.Sender = m.Sender
+		}
+		out = append(out, f)
+	}
+	return httpresp.OKMeta(c, out, info)
+}
+
 // Attachment tra metadata cua tep dinh kem (Chat chi luu URL, khong luu file).
 func (h *MessageHandler) Attachment(c *fiber.Ctx) error {
 	id, err := middleware.Identity(c)

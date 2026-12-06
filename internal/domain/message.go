@@ -61,17 +61,19 @@ type Message struct {
 func (Message) TableName() string { return "messages" }
 
 type Attachment struct {
-	ID         uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	MessageID  uuid.UUID `gorm:"type:uuid;not null;index" json:"message_id"`
-	Kind       string    `gorm:"size:32;not null" json:"kind"` // image | video | gif | file
-	URL        string    `gorm:"size:2048;not null" json:"url"`
-	Name       string    `gorm:"size:512" json:"name"`
-	MimeType   string    `gorm:"size:128" json:"mime_type"`
-	SizeBytes  int64     `json:"size_bytes"`
-	Width      int32     `json:"width"`
-	Height     int32     `json:"height"`
-	DurationMs int32     `json:"duration_ms"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	MessageID uuid.UUID `gorm:"type:uuid;not null;index" json:"message_id"`
+	// ConversationID sao tu tin nhan (migration 000014) de liet ke tep theo nhom.
+	ConversationID uuid.UUID `gorm:"type:uuid;index:ix_attachments_conv_created,priority:1" json:"conversation_id"`
+	Kind           string    `gorm:"size:32;not null" json:"kind"` // image | video | gif | file
+	URL            string    `gorm:"size:2048;not null" json:"url"`
+	Name           string    `gorm:"size:512" json:"name"`
+	MimeType       string    `gorm:"size:128" json:"mime_type"`
+	SizeBytes      int64     `json:"size_bytes"`
+	Width          int32     `json:"width"`
+	Height         int32     `json:"height"`
+	DurationMs     int32     `json:"duration_ms"`
+	CreatedAt      time.Time `gorm:"index:ix_attachments_conv_created,priority:2,sort:desc" json:"created_at"`
 }
 
 func (Attachment) TableName() string { return "attachments" }

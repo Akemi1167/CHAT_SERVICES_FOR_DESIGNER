@@ -107,6 +107,7 @@ func registerRoutes(app *fiber.App, cfg *config.Config, d Deps) {
 	conv.Post("/:id/messages", msgH.Send)
 	conv.Post("/:id/read", msgH.MarkRead)
 	conv.Get("/:id/pinned", msgH.ListPinned)
+	conv.Get("/:id/attachments", msgH.ListAttachments)
 	conv.Post("/:id/uploads/presign", uploadH.Presign)
 
 	msg := api.Group("/messages")

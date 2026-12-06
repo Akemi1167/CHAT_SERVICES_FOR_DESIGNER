@@ -53,6 +53,7 @@ Response có dạng `{"data": ..., "meta": {...}}` hoặc `{"error":{"code","mes
 | GET | `/api/v1/messages/:message_id/readers` | danh sách người đã xem |
 | POST | `/api/v1/messages/:message_id/pin` | ghim / bỏ ghim (`{"pinned":false}`) |
 | GET | `/api/v1/conversations/:id/pinned?limit=50` | danh sách tin đã ghim (mới ghim trước) |
+| GET | `/api/v1/conversations/:id/attachments?kind=media\|file\|image,…&cursor=&limit=` | tab Tệp / Ảnh: tệp ở **tin gốc** của nhóm (không tính thread), mới nhất trước; mỗi phần tử = attachment + `sent_at`, `sender_id`, `sender` |
 | GET | `/api/v1/messages/:message_id/attachments/:attachment_id?redirect=` | metadata tệp đính kèm, `redirect=true` → 302 tới URL |
 | DELETE | `/api/v1/messages/:message_id` | xoá mềm |
 | GET | `/api/client/v1/chat/push/config` | `{enabled, publicKey}` cho Web Push (cũng có trong `bootstrap.push`) |
@@ -538,6 +539,7 @@ Luồng FE + mã lỗi: [frontend.md → Upload tệp](frontend.md#upload-tệp)
 | Kiểm quyền / loại / dung lượng, sinh key | `internal/service/upload` |
 | Luật `attachments[]` khi gửi tin (mọi transport) | `internal/service/message/attachments.go` |
 | API | `POST /api/client/v1/chat/groups/:id/uploads/presign` (`clientapi/upload.go`) · `POST /api/v1/conversations/:id/uploads/presign` (`handler/upload.go`) |
+| Tab Tệp / Ảnh (liệt kê tệp đã gửi) | `GET /api/client/v1/chat/groups/:id/attachments` (`clientapi/handler.go`) · `GET /api/v1/conversations/:id/attachments` (`handler/message.go`) → `message.Service.ListAttachments` (`message/attachment_list.go`) → `MessageRepo.ListAttachments` theo index `ix_attachments_conv_created` (cột `attachments.conversation_id`, migration `000014`) |
 
 ### 2. Những quyết định đáng chú ý
 

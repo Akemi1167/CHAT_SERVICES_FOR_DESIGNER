@@ -56,6 +56,7 @@ func (h *Handler) Register(router fiber.Router) {
 	router.Post("/groups/:id/read", h.MarkRead)
 	router.Post("/groups/:id/pin", h.PinGroup)
 	router.Post("/groups/:id/uploads/presign", h.PresignUpload)
+	router.Get("/groups/:id/attachments", h.ListGroupAttachments)
 	router.Get("/messages/:id/replies", h.Replies)
 	router.Get("/cards/:code", h.CardThread)
 	router.Post("/messages/:id/actions", h.RunAction)
@@ -211,6 +212,37 @@ func (h *Handler) ListMessages(c *fiber.Ctx) error {
 	return ok(c, fiber.Map{
 		"messages": h.messageViews(items, me.ActorID),
 		"pageInfo": pageView(info),
+	})
+}
+
+// ListGroupAttachments: tab "Tep / Anh" cua nhom — tep da gui o tin goc
+// (khong tinh thread), moi nhat truoc. ?kind=media|file|image,video,... ?cursor= ?limit=
+func (h *Handler) ListGroupAttachments(c *fiber.Ctx) error {
+	me, err := h.currentUser(c)
+	if err != nil {
+		return fail(c, err)
+	}
+	conv, err := h.resolveGroup(c)
+	if err != nil {
+		return fail(c, err)
+	}
+	kinds, err := message.ParseAttachmentKinds(c.Query("kind"))
+	if err != nil {
+		return fail(c, err)
+	}
+	items, info, err := h.msgs.ListAttachments(c.UserContext(), message.ListAttachmentsInput{
+		ActorID: me.ID, ConversationID: conv.ID, Kinds: kinds,
+	}, paging.Normalize(c.Query("cursor"), int32(c.QueryInt("limit", 0))))
+	if err != nil {
+		return fail(c, err)
+	}
+	files := make([]map[string]any, 0, len(items))
+	for i := range items {
+		files = append(files, clientview.GroupFile(&items[i].Attachment, items[i].Message))
+	}
+	return ok(c, fiber.Map{
+		"attachments": files,
+		"pageInfo":    pageView(info),
 	})
 }
 

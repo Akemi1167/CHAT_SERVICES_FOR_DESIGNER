@@ -23,6 +23,15 @@ type MessageFilter struct {
 
 // SidebarFilter: danh sach chat tren thanh ben kieu Lark — NHOM va THREAD tron
 // chung, moi hoat dong nhat truoc.
+// AttachmentFilter: tep dinh kem cua 1 nhom (tab "Tep / Anh").
+type AttachmentFilter struct {
+	ConversationID uuid.UUID
+	// Kinds rong = moi loai; vd ["image","gif","video"] cho tab anh/video.
+	Kinds []string
+	// OnlyRoot = true: chi tep o tin goc cua nhom (bo tep gui trong thread).
+	OnlyRoot bool
+}
+
 type SidebarFilter struct {
 	UserID uuid.UUID // chi nhom (va thread trong nhom) nguoi nay con la thanh vien
 	// ExcludePinnedGroups: bo nhom nguoi nay da ghim (chung nam o danh sach ghim rieng,
@@ -215,6 +224,9 @@ type MessageRepository interface {
 	ListPinned(ctx context.Context, conversationID uuid.UUID, limit int) ([]domain.Message, error)
 	// GetAttachment tra 1 tep dinh kem kem tin nhan chua no.
 	GetAttachment(ctx context.Context, id uuid.UUID) (*domain.Attachment, *domain.Message, error)
+	// ListAttachments liet ke tep cua nhom, moi nhat truoc, cursor = (attachments.created_at, id).
+	// Bo tep cua tin da xoa. Repo tra limit+1 phan tu (paging.Build cat bot).
+	ListAttachments(ctx context.Context, f AttachmentFilter, p paging.Page) ([]domain.Attachment, error)
 
 	// ListReplies liet ke phan hoi cua mot tin nhan theo thu tu CU -> MOI
 	// (doc thread tu tren xuong, nguoc voi timeline chat).

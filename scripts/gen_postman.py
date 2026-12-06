@@ -293,6 +293,12 @@ messages = folder(
             query=[("limit", "50")],
             desc="Mới ghim trước.",
             tests=(OK, 'pm.test("la mang", () => pm.expect(pm.response.json().data).to.be.an("array"));')),
+        req("Tệp đã gửi trong nhóm", "GET", "/api/v1/conversations/{{group_id}}/attachments",
+            query=[("kind", "", True), ("limit", "30"), ("cursor", "", True)],
+            desc="Tab Tệp / Ảnh: tệp ở **tin gốc** của nhóm (không tính thread), mới nhất trước. "
+                 "`kind` = `media` | `file` | `image,video,...` (bỏ trống = mọi loại). Mỗi phần tử là "
+                 "attachment + `sent_at`, `sender_id`, `sender`. Phân trang `meta.next_cursor`.",
+            tests=(OK, 'pm.test("la mang", () => pm.expect(pm.response.json().data).to.be.an("array"));')),
         req("Bỏ ghim", "POST", "/api/v1/messages/{{message_id}}/pin",
             body={"pinned": False},
             tests=(OK, 'pm.test("da bo ghim", () => pm.expect(pm.response.json().data.pinned).to.be.false);')),
@@ -629,6 +635,21 @@ cms_client = folder(
             auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
             tests=('pm.test("200 / 400 (host chua duoc phep) / 403",'
                    ' () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 400, 403]));',)),
+        req("Tab Tệp / Ảnh của nhóm", "GET", "/api/client/v1/chat/groups/{{group_id}}/attachments",
+            query=[("kind", "media"), ("limit", "30"), ("cursor", "", True)],
+            desc="Tệp đã gửi trong nhóm — **chỉ tin gốc** (tệp gửi trong thread không có ở đây), "
+                 "mới nhất trước, bỏ tin đã xoá. Chỉ thành viên nhóm (`403 NOT_CONVERSATION_MEMBER`).\n\n"
+                 "`kind`: `media` = image/gif/video (tab Ảnh), `file` = file/audio (tab Tệp), hoặc liệt kê "
+                 "`image,video,...`; bỏ trống = mọi loại. Sai → `400 INVALID_ATTACHMENT_KIND`.\n\n"
+                 "`element.attachments[]`: `id`, `messageId`, `kind`, `url`, `name`, `mimeType`, `sizeBytes`, "
+                 "`width`/`height`, `durationMs`, `sentAt`, `senderId`, `sender`. Bấm vào → nhảy tới tin "
+                 "`messageId`. Trang sau: `cursor` = `pageInfo.nextCursor`.",
+            auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
+            tests=('pm.test("200 (token thuoc nhom) hoac 403 (token khong thuoc nhom)",'
+                   ' () => pm.expect(pm.response.code).to.be.oneOf([200, 403]));',
+                   'if (pm.response.code === 200) { const el = pm.response.json().element;'
+                   ' pm.test("co attachments + pageInfo", () => pm.expect(el).to.include.keys("attachments", "pageInfo"));'
+                   ' pm.test("attachments la mang", () => pm.expect(el.attachments).to.be.an("array")); }')),
         req("Ghim nhóm", "POST", "/api/client/v1/chat/groups/{{group_id}}/pin",
             body={"pinned": True},
             desc="Ghim nhóm lên đầu thanh bên — **riêng người gọi**, người khác không bị ảnh hưởng. "

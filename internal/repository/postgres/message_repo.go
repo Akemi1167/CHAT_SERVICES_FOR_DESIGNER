@@ -29,6 +29,7 @@ func (r *MessageRepo) Create(ctx context.Context, m *domain.Message) error {
 			m.Attachments[i].ID = uuid.New()
 		}
 		m.Attachments[i].MessageID = m.ID
+		m.Attachments[i].ConversationID = m.ConversationID
 	}
 	return wrap(r.db(ctx).Create(m).Error, "message.create")
 }
@@ -447,4 +448,29 @@ func (r *MessageRepo) GetAttachment(ctx context.Context, id uuid.UUID) (*domain.
 		return nil, nil, err
 	}
 	return &a, msg, nil
+}
+
+// ListAttachments: tep cua 1 nhom theo index (conversation_id, created_at DESC, id DESC);
+// join messages chi de bo tin da xoa / tin trong thread.
+func (r *MessageRepo) ListAttachments(ctx context.Context, f repository.AttachmentFilter, p paging.Page) ([]domain.Attachment, error) {
+	q := r.db(ctx).Model(&domain.Attachment{}).
+		Joins("JOIN messages m ON m.id = attachments.message_id AND m.deleted_at IS NULL").
+		Where("attachments.conversation_id = ?", f.ConversationID)
+	if f.OnlyRoot {
+		q = q.Where("m.thread_id IS NULL")
+	}
+	if len(f.Kinds) > 0 {
+		q = q.Where("attachments.kind IN ?", f.Kinds)
+	}
+	if p.Cursor.Valid {
+		q = q.Where("(attachments.created_at, attachments.id) < (?, ?)", p.Cursor.CreatedAt, p.Cursor.ID)
+	}
+	var out []domain.Attachment
+	err := q.Order("attachments.created_at DESC, attachments.id DESC").
+		Limit(p.FetchLimit()).
+		Find(&out).Error
+	if err != nil {
+		return nil, wrap(err, "message.listAttachments")
+	}
+	return out, nil
 }

@@ -338,6 +338,7 @@ nhưng **rỗng**.
 
 | Lùi từ → đến | File chạy | Mất gì |
 |---|---|---|
+| 14 → 13 | `000014.down` | cột `attachments.conversation_id` + index — không mất dữ liệu (suy lại từ `messages`), nhưng API tab Tệp / Ảnh của code mới sẽ lỗi |
 | 13 → 12 | `000013.down` | **bảng** `push_subscriptions` — mọi trình duyệt đã bật thông báo; người dùng chỉ nhận push lại sau khi mở app (FE `ChatPush.sync()` đăng ký lại) |
 | 12 → 11 | `000012.down` | **bảng** `thread_reads` (mốc đã đọc riêng từng thread — mọi thread quay về "chưa đọc" nếu migrate lên lại) |
 | 11 → 10 | `000011.down` | **bảng** `app_logs` (log debug, không ảnh hưởng dữ liệu nghiệp vụ) |

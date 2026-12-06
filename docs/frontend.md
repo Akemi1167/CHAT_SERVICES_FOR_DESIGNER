@@ -1108,6 +1108,36 @@ async function sendFiles(gid, files, { text = "", threadRootId } = {}) {
 - Lỗi S3 ở bước PUT: `403 SignatureDoesNotMatch` = headers khác bản ký / file khác `size` đã khai;
   `403 Request has expired` = quá `expiresAt` → xin presign lại.
 
+### Tab Tệp / Ảnh của nhóm (xem lại tệp đã gửi)
+
+```
+GET /api/client/v1/chat/groups/{id}/attachments?kind=media&limit=30&cursor=
+```
+
+- **Chỉ tệp ở tin gốc của nhóm.** Tệp gửi trong thread không có ở đây. Tin đã xoá thì tệp cũng biến mất.
+- Mới nhất trước, phân trang bằng cursor: trang sau gửi `cursor` = `pageInfo.nextCursor`, dừng khi `hasMore = false`.
+- `kind`: `media` = `image`/`gif`/`video` (tab Ảnh & video), `file` = `file`/`audio` (tab Tệp), hoặc liệt kê
+  `image,video,...`. Bỏ trống = mọi loại. Giá trị lạ → `400 INVALID_ATTACHMENT_KIND`.
+- Chỉ thành viên nhóm (`403 NOT_CONVERSATION_MEMBER`). `{id}` nhận UUID hoặc `chatId` của CMS, như mọi API nhóm.
+
+```json
+{
+  "attachments": [
+    {
+      "id": "…", "messageId": "…", "kind": "image", "url": "https://cdn…/banner.png",
+      "name": "banner.png", "mimeType": "image/png", "sizeBytes": 102400, "width": 1200, "height": 628,
+      "createdAt": "2026-12-06T09:00:00Z", "sentAt": "2026-12-06T09:00:00Z",
+      "senderType": "user", "senderId": "…", "sender": { "actorId": "…", "name": "An", "avatarUrl": "…" }
+    }
+  ],
+  "pageInfo": { "nextCursor": "…", "hasMore": true }
+}
+```
+
+Bấm vào một tệp để nhảy tới tin `messageId` trong lịch sử nhóm. Danh sách không tự cập nhật qua WS: khi nhận
+frame `message` có `attachments` (và không có `threadRootId`) mà tab đang mở thì chèn lên đầu hoặc tải lại trang đầu.
+Bản `/api/v1`: `GET /api/v1/conversations/:id/attachments` (snake_case, `meta.next_cursor`).
+
 ---
 
 ## Web Push
@@ -1514,6 +1544,7 @@ Mốc đọc nhóm và thread độc lập — chi tiết: [Đọc tin nhóm và
 | Ghim / bỏ ghim nhóm | `POST /chat/groups/{id}/pin` `{pinned: true\|false}` → vẽ lại từ `pinnedChats` |
 | Mở thread | `GET /chat/groups/{id}/messages?threadRootId={root}` (hoặc `GET /chat/messages/{root}/replies?mode=thread`) → `POST /chat/groups/{id}/read` `{messageId: <tin mới nhất trong thread>}` (chỉ thread về 0) |
 | Gửi ảnh / video / tệp | `POST /chat/groups/{id}/uploads/presign` → PUT S3 → WS `message.send` `{attachments:[attachment], threadRootId?}` ([Upload tệp](#upload-tệp)) |
+| Tab Tệp / Ảnh của nhóm | `GET /chat/groups/{id}/attachments?kind=media\|file` → cuộn tiếp `?cursor=<nextCursor>` ([Tab Tệp / Ảnh](#tab-tệp--ảnh-của-nhóm-xem-lại-tệp-đã-gửi)) |
 | Thanh bên (nhóm + thread kiểu Lark) | `GET /chat/bootstrap` → `pinnedChats` (trên cùng) + `chats`; cuộn tiếp `?chatCursor=` |
 | Nhóm `type: "dm"` (chat riêng với bot) | chỉ đọc: ẩn ô nhập + "Tạo yêu cầu" (server trả `403 BOT_DM_READ_ONLY`) |
 | Mở chi tiết đơn theo mã | `GET /chat/cards/{code}` → card + `links` (Drive) + `activity` + `discussion` |
