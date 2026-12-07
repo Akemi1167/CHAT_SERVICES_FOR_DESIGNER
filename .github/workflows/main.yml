@@ -15,4 +15,4 @@ jobs:
     steps:
       - name: Trigger Jenkins
         run: |
-          curl -fsSL "$JENKINS_HOST?token=CHAT_SERVICES_FOR_DESIGNER"
+          curl -fsSL "$JENKINS_HOST?token=9c173943fc92fbcd05273d06f53766c1d518c41861e92e26"
