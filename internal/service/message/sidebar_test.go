@@ -8,7 +8,7 @@ import (
 )
 
 func TestParseSidebarKinds(t *testing.T) {
-	g, th := repository.SidebarGroup, repository.SidebarThread
+	g, th, dm := repository.SidebarGroup, repository.SidebarThread, repository.SidebarDM
 	cases := []struct {
 		in   string
 		want []repository.SidebarKind
@@ -17,6 +17,8 @@ func TestParseSidebarKinds(t *testing.T) {
 		{"all", nil},
 		{"group", []repository.SidebarKind{g}},
 		{" Group , thread,group", []repository.SidebarKind{g, th}},
+		{"dm", []repository.SidebarKind{dm}},
+		{"group,DM", []repository.SidebarKind{g, dm}},
 	}
 	for _, c := range cases {
 		got, err := ParseSidebarKinds(c.in)
@@ -27,7 +29,7 @@ func TestParseSidebarKinds(t *testing.T) {
 			t.Fatalf("%q: got %v, want %v", c.in, got, c.want)
 		}
 	}
-	if _, err := ParseSidebarKinds("dm"); err == nil {
-		t.Fatal("chatTypes la phai tra loi")
+	if _, err := ParseSidebarKinds("direct"); err == nil {
+		t.Fatal("types la phai tra loi")
 	}
 }

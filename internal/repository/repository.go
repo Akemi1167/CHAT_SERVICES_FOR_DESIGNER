@@ -21,8 +21,6 @@ type MessageFilter struct {
 	OnlyRoot bool
 }
 
-// SidebarFilter: danh sach chat tren thanh ben kieu Lark — NHOM va THREAD tron
-// chung, moi hoat dong nhat truoc.
 // AttachmentFilter: tep dinh kem cua 1 nhom (tab "Tep / Anh").
 type AttachmentFilter struct {
 	ConversationID uuid.UUID
@@ -32,13 +30,20 @@ type AttachmentFilter struct {
 	OnlyRoot bool
 }
 
+// SidebarFilter: danh sach chat tren thanh ben kieu Lark — NHOM va THREAD tron
+// chung, moi hoat dong nhat truoc.
 type SidebarFilter struct {
 	UserID uuid.UUID // chi nhom (va thread trong nhom) nguoi nay con la thanh vien
 	// ExcludePinnedGroups: bo nhom nguoi nay da ghim (chung nam o danh sach ghim rieng,
 	// xem ListPinnedSidebar) — tranh hien 2 lan.
 	ExcludePinnedGroups bool
-	// Kinds rong = ca nhom lan thread; vd [SidebarGroup] = chi nhom (bo thread).
+	// Kinds rong = tat ca. SidebarGroup = nhom thuong (KHONG gom chat rieng voi bot),
+	// SidebarDM = chi chat rieng voi bot, SidebarThread = dong thread.
+	// Vd [SidebarGroup, SidebarDM] = moi nhom, bo thread.
 	Kinds []SidebarKind
+	// Query: tim theo TEN NHOM (ILIKE, khong phan biet hoa thuong); rong = khong loc.
+	// Dong thread giu lai neu nhom chua no khop.
+	Query string
 }
 
 type SidebarKind string
@@ -46,6 +51,9 @@ type SidebarKind string
 const (
 	SidebarGroup  SidebarKind = "group"
 	SidebarThread SidebarKind = "thread"
+	// SidebarDM: CHI la gia tri loc (chat rieng voi bot, cms_info.type = "dm").
+	// Dong tra ve van co Kind = SidebarGroup — UI phan biet bang Conversation.ClientType().
+	SidebarDM SidebarKind = "dm"
 )
 
 // SidebarRow: 1 dong tren thanh ben.
@@ -202,8 +210,9 @@ type MessageRepository interface {
 	ListByIDs(ctx context.Context, ids []uuid.UUID) ([]domain.Message, error)
 	// ListSidebar: nhom + thread tron chung, moi hoat dong nhat truoc, cursor = (LastActivityAt, ID).
 	ListSidebar(ctx context.Context, f SidebarFilter, p paging.Page) ([]SidebarRow, error)
-	// ListPinnedSidebar: cac NHOM nguoi nay da ghim, ghim gan nhat truoc (khong phan trang).
-	ListPinnedSidebar(ctx context.Context, userID uuid.UUID) ([]SidebarRow, error)
+	// ListPinnedSidebar: cac NHOM f.UserID da ghim, ghim gan nhat truoc (khong phan trang).
+	// Dung f.Query va f.Kinds (group / dm); bo qua ExcludePinnedGroups.
+	ListPinnedSidebar(ctx context.Context, f SidebarFilter) ([]SidebarRow, error)
 	// LastRootMessages: tin GOC moi nhat cua tung nhom (dong xem truoc cua dong nhom).
 	LastRootMessages(ctx context.Context, convIDs []uuid.UUID) (map[uuid.UUID]domain.Message, error)
 	// LastInThreads: tin moi nhat cua tung thread (de hien dong xem truoc tren sidebar).

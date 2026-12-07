@@ -75,9 +75,18 @@ func (r *MessageRepo) ListSidebar(ctx context.Context, f repository.SidebarFilte
 		pinFilter = " AND my.pinned_at IS NULL"
 	}
 
+	// Tim theo ten nhom: loc ngay o CTE my nen ca dong nhom lan dong thread deu theo.
+	nameFilter := ""
+	if q := strings.TrimSpace(f.Query); q != "" {
+		nameFilter = `
+	   AND conversation_id IN (SELECT id FROM conversations WHERE name ILIKE @name)`
+		args["name"] = "%" + escapeLike(q) + "%"
+	}
+
 	// Chi chay CTE cua loai duoc chon: bo thread thi khong phai gom tin trong thread.
 	withThreads := len(f.Kinds) == 0 || slices.Contains(f.Kinds, repository.SidebarThread)
-	withGroups := len(f.Kinds) == 0 || slices.Contains(f.Kinds, repository.SidebarGroup)
+	withGroups := len(f.Kinds) == 0 || slices.Contains(f.Kinds, repository.SidebarGroup) ||
+		slices.Contains(f.Kinds, repository.SidebarDM)
 	var union []string
 	if withThreads {
 		union = append(union, "SELECT * FROM threads")
@@ -92,7 +101,7 @@ func (r *MessageRepo) ListSidebar(ctx context.Context, f repository.SidebarFilte
 	q := `
 WITH my AS (
 	SELECT conversation_id, pinned_at FROM conversation_members
-	 WHERE user_id = @uid AND left_at IS NULL
+	 WHERE user_id = @uid AND left_at IS NULL` + nameFilter + `
 ),
 agg AS (
 	SELECT t.thread_id                                    AS root_id,
@@ -130,7 +139,7 @@ groups AS (
 	       0 AS user_reply_count,
 	       my.pinned_at AS pinned_at
 	  FROM conversations c
-	  JOIN my ON my.conversation_id = c.id` + pinFilter + `
+	  JOIN my ON my.conversation_id = c.id` + pinFilter + groupTypeFilter(f.Kinds) + `
 )
 SELECT * FROM (` + strings.Join(union, " UNION ALL ") + `) f
 ` + cursor + `
@@ -144,7 +153,27 @@ SELECT * FROM (` + strings.Join(union, " UNION ALL ") + `) f
 	return out, nil
 }
 
-func (r *MessageRepo) ListPinnedSidebar(ctx context.Context, userID uuid.UUID) ([]repository.SidebarRow, error) {
+// groupTypeFilter: dieu kien tren alias c (conversations) de tach nhom thuong / chat rieng voi bot.
+// Chon ca hai hoac khong chon cai nao (rong, chi thread) = khong loc.
+func groupTypeFilter(kinds []repository.SidebarKind) string {
+	group := slices.Contains(kinds, repository.SidebarGroup)
+	dm := slices.Contains(kinds, repository.SidebarDM)
+	switch {
+	case group && !dm:
+		return " AND COALESCE(c.cms_info->>'type', '') <> '" + domain.CMSTypeDM + "'"
+	case dm && !group:
+		return " AND c.cms_info->>'type' = '" + domain.CMSTypeDM + "'"
+	}
+	return ""
+}
+
+func (r *MessageRepo) ListPinnedSidebar(ctx context.Context, f repository.SidebarFilter) ([]repository.SidebarRow, error) {
+	args := map[string]any{"uid": f.UserID}
+	nameFilter := groupTypeFilter(f.Kinds)
+	if q := strings.TrimSpace(f.Query); q != "" {
+		nameFilter += " AND c.name ILIKE @name"
+		args["name"] = "%" + escapeLike(q) + "%"
+	}
 	var out []repository.SidebarRow
 	err := r.db(ctx).Raw(`
 SELECT 'group' AS kind,
@@ -159,8 +188,8 @@ SELECT 'group' AS kind,
        cm.pinned_at AS pinned_at
   FROM conversation_members cm
   JOIN conversations c ON c.id = cm.conversation_id
- WHERE cm.user_id = ? AND cm.left_at IS NULL AND cm.pinned_at IS NOT NULL
- ORDER BY cm.pinned_at DESC, c.id DESC`, userID).Scan(&out).Error
+ WHERE cm.user_id = @uid AND cm.left_at IS NULL AND cm.pinned_at IS NOT NULL`+nameFilter+`
+ ORDER BY cm.pinned_at DESC, c.id DESC`, args).Scan(&out).Error
 	if err != nil {
 		return nil, wrap(err, "message.listPinnedSidebar")
 	}

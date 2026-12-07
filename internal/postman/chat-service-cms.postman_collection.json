@@ -120,7 +120,7 @@
       "type": "string"
     },
     {
-      "key": "chat_cursor",
+      "key": "groups_cursor",
       "value": "",
       "type": "string"
     },

@@ -16,8 +16,10 @@ import (
 
 // SidebarItem: 1 dong tren thanh ben kieu Lark — nhom hoac thread, tron chung.
 type SidebarItem struct {
-	Kind           repository.SidebarKind
-	Conversation   *domain.Conversation // group: chinh nhom; thread: nhom chua thread
+	Kind repository.SidebarKind
+	// group: chinh nhom — Members (kem User) da nap; Unread/Mention/ThreadUnread/ThreadMention
+	// Count da gan. thread: nhom chua thread (chi dung id / ten / avatar).
+	Conversation   *domain.Conversation
 	LastActivityAt time.Time
 	// LastMessage: group = tin GOC moi nhat; thread = tin moi nhat trong thread
 	// (chua co tin nao => tin goc). nil = nhom chua co tin nao.
@@ -43,10 +45,11 @@ type SidebarItem struct {
 // unread nhom, unread thread) + 1 query moi NHOM khac nhau — khong N+1 theo so dong.
 //
 // Nhom nguoi xem da ghim KHONG nam o day — lay rieng bang ListPinnedSidebar.
-// kinds rong = nhom + thread; [SidebarGroup] = chi nhom.
-func (s *Service) ListSidebar(ctx context.Context, actorID uuid.UUID, kinds []repository.SidebarKind, p paging.Page) ([]SidebarItem, paging.PageInfo, error) {
+// kinds rong = tat ca; [SidebarGroup] = chi nhom thuong; [SidebarDM] = chi chat rieng voi bot.
+// query khac rong = chi nhom co ten khop (va thread cua cac nhom do).
+func (s *Service) ListSidebar(ctx context.Context, actorID uuid.UUID, kinds []repository.SidebarKind, query string, p paging.Page) ([]SidebarItem, paging.PageInfo, error) {
 	rows, err := s.store.Messages().ListSidebar(ctx,
-		repository.SidebarFilter{UserID: actorID, ExcludePinnedGroups: true, Kinds: kinds}, p)
+		repository.SidebarFilter{UserID: actorID, ExcludePinnedGroups: true, Kinds: kinds, Query: query}, p)
 	if err != nil {
 		return nil, paging.PageInfo{}, err
 	}
@@ -61,8 +64,10 @@ func (s *Service) ListSidebar(ctx context.Context, actorID uuid.UUID, kinds []re
 }
 
 // ListPinnedSidebar: cac nhom nguoi xem da ghim, ghim gan nhat truoc (khong phan trang).
-func (s *Service) ListPinnedSidebar(ctx context.Context, actorID uuid.UUID) ([]SidebarItem, error) {
-	rows, err := s.store.Messages().ListPinnedSidebar(ctx, actorID)
+// kinds co group / dm thi chi lay loai do (thread khong anh huong); query = loc theo ten nhom.
+func (s *Service) ListPinnedSidebar(ctx context.Context, actorID uuid.UUID, kinds []repository.SidebarKind, query string) ([]SidebarItem, error) {
+	rows, err := s.store.Messages().ListPinnedSidebar(ctx,
+		repository.SidebarFilter{UserID: actorID, Kinds: kinds, Query: query})
 	if err != nil {
 		return nil, err
 	}
@@ -117,6 +122,11 @@ func (s *Service) buildSidebar(ctx context.Context, actorID uuid.UUID, rows []re
 	if err != nil {
 		return nil, err
 	}
+	// Tong unread moi thread cua tung NHOM (dong nhom tra du thong tin nhom cho FE).
+	groupThreads, err := s.convs.ThreadUnreadByConversation(ctx, actorID, groupIDs)
+	if err != nil {
+		return nil, err
+	}
 	convByID := make(map[uuid.UUID]*domain.Conversation, len(convIDs))
 	for _, id := range convIDs {
 		c, err := s.store.Conversations().GetByID(ctx, id)
@@ -149,6 +159,11 @@ func (s *Service) buildSidebar(ctx context.Context, actorID uuid.UUID, rows []re
 			item.UnreadCount = unread[r.ID]
 			item.MentionCount = mentions[r.ID]
 			item.PinnedAt = r.PinnedAt
+			if c := item.Conversation; c != nil {
+				c.UnreadCount, c.MentionCount = item.UnreadCount, item.MentionCount
+				c.ThreadUnreadCount = groupThreads[r.ID].Unread
+				c.ThreadMentionCount = groupThreads[r.ID].Mention
+			}
 			if last, ok := lastInGroup[r.ID]; ok {
 				item.LastMessage = &last
 			}
@@ -158,7 +173,7 @@ func (s *Service) buildSidebar(ctx context.Context, actorID uuid.UUID, rows []re
 	return out, nil
 }
 
-// ParseSidebarKinds doc ?chatTypes= (cach nhau dau phay): group, thread.
+// ParseSidebarKinds doc ?types= cua bootstrap (cach nhau dau phay): group, dm, thread.
 // Rong / "all" = ca hai (mac dinh cu).
 func ParseSidebarKinds(raw string) ([]repository.SidebarKind, error) {
 	var out []repository.SidebarKind
@@ -167,13 +182,13 @@ func ParseSidebarKinds(raw string) ([]repository.SidebarKind, error) {
 		switch k {
 		case "", "all":
 			continue
-		case repository.SidebarGroup, repository.SidebarThread:
+		case repository.SidebarGroup, repository.SidebarDM, repository.SidebarThread:
 			if !slices.Contains(out, k) {
 				out = append(out, k)
 			}
 		default:
-			return nil, apperr.Invalid("invalid_chat_type", "chatTypes chi nhan group, thread").
-				WithDetail("chatType", string(k))
+			return nil, apperr.Invalid("invalid_type", "types chi nhan group, dm, thread").
+				WithDetail("type", string(k))
 		}
 	}
 	return out, nil

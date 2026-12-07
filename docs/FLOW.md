@@ -410,7 +410,7 @@ FE ──1──► CMS   POST /api/client/v1/workspace/auth/login {identifier, 
    ◄─────       {accessToken, refreshToken, user}
 
 FE ──2──► CHAT  GET /api/client/v1/chat/bootstrap        Bearer <accessToken>
-   ◄─────       {me, groups[], chats[], chatsPageInfo, notifications[], unreadNotifications, push}
+   ◄─────       {me, pinnedGroups[], groups[], groupsPageInfo, notifications[], unreadNotifications, push}
                  (lần đầu Chat tự: kiểm token qua JWKS → tạo actor
                   → GET /workspace/users?ids= lấy hồ sơ từ CMS)
 
@@ -432,9 +432,8 @@ Trả về gì:
 | Khoá | Dùng để |
 |---|---|
 | `me` | `actorId`, `name`, `avatarUrl`, `role`, `profile.webTeams` |
-| `groups[]` | tra cứu nhóm: `id`, `chatId`, `name`, `unreadCount` (tin gốc), `threadUnreadCount`, `members[]`, `cms.teams[]` |
-| `pinnedChats[]` | nhóm **mình đã ghim**, ghim gần nhất trên cùng — vẽ trên đầu thanh bên. Ghim / bỏ ghim: `POST /api/client/v1/chat/groups/:id/pin` `{"pinned": true\|false}` (riêng từng người) |
-| `chats[]` + `chatsPageInfo` | **vẽ thanh bên** kiểu Lark: nhóm + thread trộn chung, 20 dòng đầu (không gồm nhóm đã ghim). Cuộn xuống: `bootstrap?chatCursor=<nextCursor>` ([Luồng D](#thanh-bên-kiểu-lark--chats-trong-bootstrap)) |
+| `pinnedGroups[]` | nhóm **mình đã ghim**, ghim gần nhất trên cùng — vẽ trên đầu thanh bên. Ghim / bỏ ghim: `POST /api/client/v1/chat/groups/:id/pin` `{"pinned": true\|false}` (riêng từng người) |
+| `groups[]` + `groupsPageInfo` | **vẽ thanh bên** kiểu Lark: nhóm + thread trộn chung, 20 dòng đầu (không gồm nhóm đã ghim). Dòng `type: "group"` mang đủ thông tin nhóm: `id`, `chatId`, `name`, `groupType` (`group`\|`dm`), `unreadCount` (tin gốc), `threadUnreadCount`, `members[]`, `cms.teams[]`. Cuộn xuống: `bootstrap?cursor=<nextCursor>`; lọc `types=group,dm,thread`, tìm tên nhóm `search=` ([Luồng D](#thanh-bên-kiểu-lark--groups-trong-bootstrap)) |
 | `notifications[]` | 30 thông báo mới nhất |
 | `unreadNotifications` | số cho badge |
 | `push` | `{enabled, publicKey}` — bật Web Push ([Luồng I](#luồng-i--thông-báo)) |
@@ -572,43 +571,46 @@ Khung chat chính (GET …/groups/{id}/messages)       Panel thread (bấm vào 
 | **không** có `threadRootId` | upsert vào khung chat chính theo `id` (như cũ) |
 | **có** `threadRootId` | **không** chèn vào khung chính — tăng `threadCount` của tin gốc; nếu panel thread đó đang mở thì upsert vào panel |
 
-### Thanh bên kiểu Lark — `chats` trong `bootstrap`
+### Thanh bên kiểu Lark — `groups` trong `bootstrap`
 
 Thanh bên là **một danh sách trộn nhóm và thread**, hoạt động gần nhất trước (giống Lark). **Không
 có API riêng**: trang đầu nằm sẵn trong `GET /api/client/v1/chat/bootstrap`, cuộn xuống thì lazy load:
 
 ```
-GET /bootstrap                              → me, groups, chats (trang đầu), chatsPageInfo, notifications…
-GET /bootstrap?chatCursor=<nextCursor>      → CHỈ {chats, chatsPageInfo} (không tải lại nhóm / thông báo)
-    &chatLimit=20                             mặc định 20, tối đa 100
+GET /bootstrap                          → me, pinnedGroups, groups (trang đầu), groupsPageInfo, notifications…
+GET /bootstrap?cursor=<nextCursor>      → CHỈ {groups, groupsPageInfo} (không tải lại nhóm ghim / thông báo)
+    &limit=20                             mặc định 20, tối đa 100
+    &types=group,dm                       group (nhóm thường) | dm (chat riêng với bot) | thread; bỏ trống = tất cả
+    &search=marketing                     tìm theo tên nhóm (ILIKE); dòng thread theo tên nhóm chứa nó
 ```
 
-`chatsPageInfo.hasMore = false` → hết, ngừng lazy load. `groups` vẫn trả đủ (thành viên, `cms.teams`)
-để tra cứu — **vẽ thanh bên bằng `chats`**, không phải `groups`.
+`types` (`group`/`dm`) và `search` lọc cả `pinnedGroups`; trang `cursor` phải gửi lại đúng `types` /
+`search`. `groupsPageInfo.hasMore = false` → hết. Chi tiết: `docs/frontend.md`.
 
 ```json
-{ "chats": [
+{ "groups": [
     { "type": "thread",
       "id": "3a0ea6e2-…",                              // = threadRootId
       "title": "WEB-20261123-0001 · Banner Tết",        // card: "code · title"; tin thường: dòng đầu
       "preview": "Designer Bot: 📁 **Google Drive** …",  // "Người gửi: nội dung" của tin mới nhất
       "lastActivityAt": "2026-11-23T08:53:55Z",
-      "group": { "id": "4075d650-…", "chatId": "wg_91aeddfc3a825552", "name": "TEAM TEST 222", "avatarUrl": "" },
+      "group": { "id": "4075d650-…", "chatId": "wg_91aeddfc3a825552", "name": "TEAM TEST 222",
+                 "avatarUrl": "", "type": "group" },
       "root": { …tin gốc, card đã lọc visibleTo… },
       "lastMessage": { …tin mới nhất trong thread… },
       "threadCount": 2,          // mọi tin trong thread
       "replyCount": 0,           // chỉ tin người dùng → 0 = "Chưa có phản hồi"
       "unreadCount": 1, "mentionCount": 0 },  // RIÊNG thread này (mốc đọc của thread)
-    { "type": "group",
-      "id": "4075d650-…",
-      "title": "TEAM TEST 222",
+    { "type": "group",                         // PHẲNG: đủ thông tin nhóm ở cấp dòng
+      "id": "4075d650-…", "chatId": "wg_91aeddfc3a825552",
+      "name": "TEAM TEST 222", "title": "TEAM TEST 222", "groupType": "group",
       "preview": "Designer Bot: WEB-20261123-0001 · Banner Tết",
       "lastActivityAt": "2026-11-23T08:53:55Z",
-      "group": { …chính nhóm… },
       "lastMessage": { …tin GỐC mới nhất của nhóm… },
-      "unreadCount": 4 }
+      "unreadCount": 4, "threadUnreadCount": 1,
+      "members": [ … ], "cms": { "teams": [ … ] }, "canMentionAll": false, "pinned": false }
   ],
-  "chatsPageInfo": { "hasMore": true, "nextCursor": "…" } }
+  "groupsPageInfo": { "hasMore": true, "nextCursor": "…" } }
 ```
 
 | `type` | Là gì | `lastActivityAt` | Bấm vào |
@@ -620,12 +622,12 @@ GET /bootstrap?chatCursor=<nextCursor>      → CHỈ {chats, chatsPageInfo} (kh
 
 | Event `message` | Thanh bên |
 |---|---|
-| có `threadRootId` | dòng `thread` có `id = threadRootId` lên đầu, cập nhật `preview`/`lastMessage`, `threadCount` +1 (`replyCount` +1 nếu `senderType = "user"`), `unreadCount` +1 nếu không phải tin của mình (**không** cộng vào dòng `group`; `groups[].threadUnreadCount` +1). Chưa có trong danh sách → gọi lại `bootstrap` |
+| có `threadRootId` | dòng `thread` có `id = threadRootId` lên đầu, cập nhật `preview`/`lastMessage`, `threadCount` +1 (`replyCount` +1 nếu `senderType = "user"`), `unreadCount` +1 nếu không phải tin của mình (**không** cộng vào `unreadCount` dòng `group`; `threadUnreadCount` của dòng `group` +1). Chưa có trong danh sách → gọi lại `bootstrap` |
 | không có `threadRootId`, có `card` | dòng `group` lên đầu **và** thêm dòng `thread` mới (card mở thread) |
 | không có `threadRootId` | dòng `group` có `id = conversationId` lên đầu, cập nhật `preview`, `unreadCount` +1 nếu không phải tin của mình |
 
-**Unread nhóm và thread đếm riêng.** `unreadCount` của dòng `group` (và `groups[]`) chỉ tính
-tin **gốc**; tin trong thread tính vào `unreadCount` của dòng `thread` tương ứng. `groups[]` có thêm
+**Unread nhóm và thread đếm riêng.** `unreadCount` của dòng `group` chỉ tính
+tin **gốc**; tin trong thread tính vào `unreadCount` của dòng `thread` tương ứng. Dòng `group` có thêm
 `threadUnreadCount` / `threadMentionCount` = tổng của mọi thread trong nhóm (để hiện chấm phụ khi
 dòng thread chưa tải tới). Mở thread → `POST /groups/{group.id}/read` với `messageId` = **tin mới
 nhất trong thread** → chỉ thread đó về 0 (nhóm giữ nguyên); mở nhóm thì ngược lại. Response
@@ -642,11 +644,12 @@ xem [G1](#g1-link-google-drive-của-đơn).
 Đây là luồng dài nhất và hay hiểu sai nhất.
 
 ```
-FE  ──1──► CMS   GET /workspace/teams… (chọn tổ, gợi ý người nhận)      [API của CMS]
+FE  ──1──► CMS   GET /forms/create_task?groupId= (tổ, hạng mục, độ gấp)
+                 GET /suggest-assignee?groupId=&teamId=… (ô Người nhận)  [API của CMS]
 
 FE  ──2──► CHAT  POST /api/client/v1/chat/forms/create_task/submit
                    {values:{kind,teamId,normItemId,title,brief,quantity,size,
-                            urgencyCode,useAI,assigneeOpenId},
+                            urgencyCode,useAI,assigneeOpenId?},
                     context:{groupId, threadRootId?}}
 
            CHAT kiểm: token hợp lệ? người gọi ∈ nhóm?  → không thì 403
@@ -674,7 +677,8 @@ curl -s -X POST "$BASE/api/client/v1/chat/forms/create_task/submit" \
   -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
   -d "{\"values\":{\"kind\":\"task\",\"teamId\":\"$TEAM\",\"normItemId\":\"74\",
                  \"title\":\"Banner Tết 2027\",\"brief\":\"Tông đỏ vàng, có logo\",
-                 \"quantity\":\"2\",\"size\":\"1200x628\",\"urgencyCode\":\"normal\",\"useAI\":false},
+                 \"quantity\":\"2\",\"size\":\"1200x628\",\"urgencyCode\":\"normal\",\"useAI\":false,
+                 \"assigneeOpenId\":\"\"},
        \"context\":{\"groupId\":\"$GROUP\"}}" | python3 -m json.tool
 ```
 
@@ -715,9 +719,13 @@ Gửi tổ không thuộc nhóm → vẫn `200` + `ok: true`, nhưng:
 Nó xuất hiện ở **bước 5**, khi CMS gọi `POST /bot/v1/messages`. FE chỉ cần nghe event `message`
 và upsert theo `id`.
 
-`values` có những trường gì là hợp đồng **CMS ↔ FE** (`CHAT_SERVICE_INTEGRATION.md` mục 6.2):
-`kind`, `title`, `brief`, `teamId`, `useAI`, `assigneeOpenId`, `assigneeName`. Thêm trường mới
-**không phải sửa Chat**.
+`values` có những trường gì là hợp đồng **CMS ↔ FE** (`CHAT_SERVICE_INTEGRATION.md` mục 6.2, CMS
+`CHAT_SERVICE_UI_API.md` A12): `kind`, `teamId`, `normItemId`, `title`, `brief`, `quantity`, `size`,
+`urgencyCode`, `useAI`, `assigneeOpenId`. Thêm trường mới **không phải sửa Chat**.
+
+**`assigneeOpenId`** (ô Người nhận, 07/12/2026): mặc định **không chọn** → gửi `""` / bỏ field = bot tự
+giao (không ai rảnh → đơn "Xếp hàng"). Chọn một người (`members[].openId` của CMS `GET /suggest-assignee`)
+→ CMS giao thẳng người đó, kể cả đang bận; không thuộc tổ / nghỉ phép → `toast.type: "error"`.
 
 ---
 
@@ -1051,7 +1059,7 @@ Bot nhắn riêng:  CMS ──POST /bot/v1/dm/messages {actorId, bot:{id,name}, 
                             ══► `reload` {reason:"group.members_changed"} → FE gọi lại bootstrap
                    mỗi tin: ══► realtime `message` + `notification` (chuông + Web Push)
                    actorId lạ → 404 → CMS dự phòng POST /bot/v1/notifications
-FE:              bootstrap.groups[].type = "dm" → ẩn ô nhập + "Tạo yêu cầu"; vẫn đọc / đánh dấu đọc
+FE:              bootstrap.groups[].groupType = "dm" → ẩn ô nhập + "Tạo yêu cầu"; vẫn đọc / đánh dấu đọc
 Người dùng gửi:  POST …/groups/<dm>/messages hoặc forms/:id/submit → 403 BOT_DM_READ_ONLY
 
 Đổi avatar nhóm: FE ──CMS /workspace/groups/:chatId/avatar/presign → S3 → /confirm──► CMS
@@ -1089,7 +1097,7 @@ curl -s -X POST "$BASE/api/client/v1/chat/groups/dm_b_1_u_10/messages" -H "Autho
 | Lấy danh sách | `GET /groups/{id}/messages` (mặc định **chỉ** tin gốc) | `GET /groups/{id}/messages?threadRootId={rootId}` hoặc `GET /messages/{rootId}/replies?mode=thread` |
 | Thứ tự / phân trang | mới → cũ, `cursor` cuộn lên | `?threadRootId=`: tin trong thread **kèm tin gốc**, mới → cũ, `cursor` như nhóm; `replies?mode=thread`: `root` riêng + `replies` cũ → mới |
 | Mốc đã đọc | `conversation_members.last_read_at` (1 mốc / người / nhóm) | `thread_reads` (1 mốc / người / thread) |
-| Số chưa đọc | `groups[].unreadCount` / `mentionCount`, dòng `group` của `chats` | dòng `thread` của `chats` (`unreadCount`, `mentionCount`); tổng mọi thread: `groups[].threadUnreadCount` / `threadMentionCount` |
+| Số chưa đọc | dòng `group` của `groups`: `unreadCount` / `mentionCount` | dòng `thread` của `groups` (`unreadCount`, `mentionCount`); tổng mọi thread: `threadUnreadCount` / `threadMentionCount` của dòng `group` |
 | Đánh dấu đọc | `POST /groups/{id}/read {messageId: <tin GỐC mới nhất>}` | `POST /groups/{id}/read {messageId: <tin mới nhất TRONG thread>}` |
 
 **Một API đọc, server tự phân biệt** theo `messageId`: tin đó nằm trong thread → chỉ mốc của thread
@@ -1118,7 +1126,7 @@ curl -s -X POST "$BASE/api/client/v1/chat/groups/$GROUP/read" -H "Authorization:
  tin gốc:   │ m1   m2 [card WEB-…]   m3                   │  ← POST /read {m3}: nhóm = 0
             │        └─ thread: r1  r2  r3                │  ← POST /read {r3}: thread m2 = 0
             └─────────────────────────────────────────────┘
- Tin mới r4 trong thread m2 → dòng `thread` m2 +1, `groups[].threadUnreadCount` +1, nhóm KHÔNG đổi.
+ Tin mới r4 trong thread m2 → dòng `thread` m2 +1, `threadUnreadCount` của dòng `group` +1, nhóm KHÔNG đổi.
  Tin mới m4 (gốc)          → dòng `group` +1, thread KHÔNG đổi.
 ```
 
@@ -1307,7 +1315,7 @@ báo hiện ra theo thời gian thực.
 | 401 | `unauthenticated` | token sai / hết hạn | gọi CMS `auth/refresh`, mở lại WebSocket |
 | 403 | `NOT_CONVERSATION_MEMBER` | không thuộc nhóm | kiểm `groupId`; `bootstrap` chỉ trả nhóm của mình |
 | 403 | `ACTION_NOT_ALLOWED` | action không có trong `visibleTo` | chỉ hiện nút trong `actions[]` |
-| 403 | `BOT_DM_READ_ONLY` | gửi tin / form vào chat riêng với bot (`type: "dm"`) | ẩn ô nhập khi `groups[].type = "dm"` |
+| 403 | `BOT_DM_READ_ONLY` | gửi tin / form vào chat riêng với bot (`type: "dm"`) | ẩn ô nhập khi `groups[].groupType = "dm"` |
 | 403 | `MENTION_ALL_FORBIDDEN` | `mentionAll` mà không phải admin / trợ lý | chỉ hiện `@all` khi `groups[].canMentionAll` |
 | 400 | `cms_disabled` | Chat chạy không có CMS | `CMS_ENABLED=true` |
 | 400 | `empty_message` | không có `text` và `attachments` | — |

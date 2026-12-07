@@ -100,7 +100,8 @@
 
   const Api = {
     me: () => call('/api/client/v1/chat/auth/me'),
-    bootstrap: () => call('/api/client/v1/chat/bootstrap'),
+    // Demo khong lazy load: lay 1 trang 100 dong nhom (bo thread).
+    bootstrap: () => call('/api/client/v1/chat/bootstrap?types=group,dm&limit=100'),
     refreshGroups: () => call('/api/client/v1/chat/groups/refresh', { method: 'POST' }),
     messages: (gid, q = {}) =>
       call(`/api/client/v1/chat/groups/${encodeURIComponent(gid)}/messages?` +
@@ -443,9 +444,9 @@
         : `<option value="">(nhóm chưa gắn tổ nào)</option>`;
       const designer = $('request-designer');
       if (designer) {
-        designer.innerHTML = `<option value="">Để CMS chọn người nhận</option>` +
-          g.members.filter(m => m.title === 'designer')
-            .map(m => `<option value="${esc(m.actorId)}">${esc(m.name)}</option>`).join('');
+        // O Nguoi nhan: mac dinh KHONG chon = bot tu giao (gui assigneeOpenId rong).
+        // FE that lay danh sach tu CMS GET /suggest-assignee (members[].openId) — demo khong goi CMS.
+        designer.innerHTML = `<option value="">Bot tự giao</option>`;
       }
     }
     const help = $('composer-help');
@@ -608,7 +609,7 @@
         brief: rest.join('\n').trim(),
         teamId,
         useAI: false,
-        ...(assignee ? { assigneeActorId: assignee } : {}),
+        ...(assignee ? { assigneeOpenId: assignee } : {}),   // rong = bot tu giao
       }, { groupId: groupKey(g) });
       const t = el && el.toast;
       toast(t ? t.text : 'Đã gửi yêu cầu sang CMS', t && t.type === 'error' ? 'error' : '');
@@ -756,7 +757,10 @@
   async function bootstrap() {
     const el = await Api.bootstrap();
     S.me = el.me;
-    S.groups = (el.groups || []).map(g => ({ ...g, members: g.members || [] }));
+    // pinnedGroups + groups (dong type "group" da mang du thong tin nhom, kieu nhom o groupType).
+    S.groups = [...(el.pinnedGroups || []), ...(el.groups || [])]
+      .filter(g => g.type === 'group')
+      .map(g => ({ ...g, members: g.members || [] }));
     S.notifications = el.notifications || [];
     S.unreadNotifications = el.unreadNotifications || 0;
 

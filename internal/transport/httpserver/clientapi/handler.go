@@ -85,13 +85,16 @@ func (h *Handler) Me(c *fiber.Ctx) error {
 // Bootstrap: tat ca thu FE can khi mo app — chi gom nhom user la thanh vien,
 // card da loc nut theo nguoi xem.
 //
-// Thanh ben kieu Lark (chats = nhom + thread tron chung) phan trang de FE lazy load:
+// groups = thanh ben kieu Lark (nhom + thread tron chung, moi hoat dong nhat truoc),
+// dong nhom mang DU thong tin nhom (members, cms, canMentionAll...). Phan trang de FE lazy load:
 //
-//	GET /bootstrap                        me + groups + chats (trang dau) + notifications + push
-//	GET /bootstrap?chatCursor=<cursor>    CHI trang chats tiep theo (khong tai lai nhom/thong bao)
-//	chatLimit=   so dong moi trang (mac dinh 20, toi da 100)
+//	GET /bootstrap                     me + pinnedGroups + groups (trang dau) + notifications + push
+//	GET /bootstrap?cursor=<cursor>     CHI trang groups tiep theo (khong tai lai ghim / thong bao)
+//	limit=   so dong moi trang (mac dinh 20, toi da 100)
+//	types=   group (nhom thuong) | dm (chat rieng voi bot) | thread, cach nhau dau phay; rong = tat ca
+//	search=  tim theo ten nhom (khong phan biet hoa thuong); dong thread giu lai neu nhom chua no khop
 //
-// groups van tra du (toi da 100) — dung tra thanh vien / to (cms.teams), khong phai de ve thanh ben.
+// types (group / dm) va search loc ca pinnedGroups. Trang sau phai gui lai cung types / search.
 func (h *Handler) Bootstrap(c *fiber.Ctx) error {
 	me, err := h.currentUser(c)
 	if err != nil {
@@ -99,39 +102,29 @@ func (h *Handler) Bootstrap(c *fiber.Ctx) error {
 	}
 	ctx := c.UserContext()
 
-	// chatTypes=group: thanh ben chi co nhom (bo dong thread). Trang sau phai gui lai cung chatTypes.
-	chatTypes, err := message.ParseSidebarKinds(c.Query("chatTypes"))
+	types, err := message.ParseSidebarKinds(c.Query("types"))
 	if err != nil {
 		return fail(c, err)
 	}
-	chatCursor := strings.TrimSpace(c.Query("chatCursor"))
-	chats, chatsPage, err := h.chatsPage(c, me, chatTypes,
-		paging.Normalize(chatCursor, int32(c.QueryInt("chatLimit", defaultChatLimit))))
+	search := strings.TrimSpace(c.Query("search"))
+	if len([]rune(search)) > maxSearchLen {
+		return fail(c, apperr.Invalid("search_too_long", "search toi da 100 ky tu"))
+	}
+	cursor := strings.TrimSpace(c.Query("cursor"))
+	items, info, err := h.msgs.ListSidebar(ctx, me.ID, types, search,
+		paging.Normalize(cursor, int32(c.QueryInt("limit", defaultGroupsLimit))))
 	if err != nil {
 		return fail(c, err)
 	}
-	if chatCursor != "" {
-		return ok(c, fiber.Map{"chats": chats, "chatsPageInfo": chatsPage})
+	groups := h.sidebarItems(c, items, me)
+	if cursor != "" {
+		return ok(c, fiber.Map{"groups": groups, "groupsPageInfo": pageView(info)})
 	}
 
-	// Nhom da ghim: tra du (khong phan trang), ghim gan nhat truoc. Khong lap lai trong chats.
-	pinnedItems, err := h.msgs.ListPinnedSidebar(ctx, me.ID)
+	// Nhom da ghim: tra du (khong phan trang), ghim gan nhat truoc. Khong lap lai trong groups.
+	pinnedItems, err := h.msgs.ListPinnedSidebar(ctx, me.ID, types, search)
 	if err != nil {
 		return fail(c, err)
-	}
-	pinnedChats := make([]fiber.Map, 0, len(pinnedItems))
-	for _, it := range pinnedItems {
-		pinnedChats = append(pinnedChats, h.chatItem(it, me))
-	}
-
-	convs, _, err := h.convs.List(ctx, me.ID, repository.ConversationFilter{}, paging.Normalize("", 100))
-	if err != nil {
-		return fail(c, err)
-	}
-
-	groups := make([]fiber.Map, 0, len(convs))
-	for i := range convs {
-		groups = append(groups, h.groupView(c, &convs[i], me))
 	}
 
 	notifs, _, err := h.notifs.List(ctx, me.ID, repository.NotificationFilter{}, paging.Normalize("", 30))
@@ -145,10 +138,9 @@ func (h *Handler) Bootstrap(c *fiber.Ctx) error {
 
 	return ok(c, fiber.Map{
 		"me":                  userView(me),
+		"pinnedGroups":        h.sidebarItems(c, pinnedItems, me),
 		"groups":              groups,
-		"pinnedChats":         pinnedChats,
-		"chats":               chats,
-		"chatsPageInfo":       chatsPage,
+		"groupsPageInfo":      pageView(info),
 		"notifications":       clientview.Notifications(notifs),
 		"unreadNotifications": unread,
 		// Web Push: FE dung publicKey lam applicationServerKey roi POST /push/subscribe.
@@ -158,8 +150,12 @@ func (h *Handler) Bootstrap(c *fiber.Ctx) error {
 	})
 }
 
-// defaultChatLimit: so dong thanh ben trang dau trong bootstrap (vua mot man hinh).
-const defaultChatLimit = 20
+const (
+	// defaultGroupsLimit: so dong thanh ben trang dau trong bootstrap (vua mot man hinh).
+	defaultGroupsLimit = 20
+	// maxSearchLen: do dai toi da cua ?search= (ky tu).
+	maxSearchLen = 100
+)
 
 // RefreshGroups: FE goi sau khi vao nhom bang link moi -> Chat hoi lai CMS ngay.
 func (h *Handler) RefreshGroups(c *fiber.Ctx) error {
@@ -440,61 +436,55 @@ func (h *Handler) Replies(c *fiber.Ctx) error {
 	})
 }
 
-// chatsPage: 1 trang thanh ben kieu Lark — nhom va thread tron chung, moi hoat dong nhat truoc.
-//
-//	type=group  : bam vao -> GET /groups/:id/messages
-//	type=thread : bam vao -> GET /groups/:group.id/messages?threadRootId=<id>
-func (h *Handler) chatsPage(c *fiber.Ctx, me *domain.User, kinds []repository.SidebarKind, p paging.Page) ([]fiber.Map, fiber.Map, error) {
-	items, info, err := h.msgs.ListSidebar(c.UserContext(), me.ID, kinds, p)
-	if err != nil {
-		return nil, nil, err
-	}
-	chats := make([]fiber.Map, 0, len(items))
+// sidebarItems: dong thanh ben (bootstrap groups / pinnedGroups) cho be mat FE.
+func (h *Handler) sidebarItems(c *fiber.Ctx, items []message.SidebarItem, me *domain.User) []fiber.Map {
+	out := make([]fiber.Map, 0, len(items))
 	for _, it := range items {
-		chats = append(chats, h.chatItem(it, me))
+		if it.Conversation == nil {
+			continue // nhom vua bi xoa giua 2 query
+		}
+		out = append(out, h.sidebarItem(c, it, me))
 	}
-	return chats, pageView(info), nil
+	return out
 }
 
-// chatItem: 1 dong thanh ben (nhom hoac thread) cho be mat FE.
-func (h *Handler) chatItem(it message.SidebarItem, me *domain.User) fiber.Map {
-	group := fiber.Map{}
-	if it.Conversation != nil {
+// sidebarItem: 1 dong thanh ben.
+//
+//	type=group : PHANG — moi field cua groupView (members, cms, canMentionAll, unread...)
+//	             + preview/lastMessage/lastActivityAt; loai nhom (group | dm) nam o groupType.
+//	type=thread: dong thread + group gon {id, chatId, name, avatarUrl, type}.
+func (h *Handler) sidebarItem(c *fiber.Ctx, it message.SidebarItem, me *domain.User) fiber.Map {
+	var item fiber.Map
+	if it.Kind == repository.SidebarThread {
+		conv := it.Conversation
 		chatID := ""
-		if it.Conversation.ExternalID != nil {
-			chatID = *it.Conversation.ExternalID
+		if conv.ExternalID != nil {
+			chatID = *conv.ExternalID
 		}
-		group = fiber.Map{"id": it.Conversation.ID.String(), "chatId": chatID,
-			"name": it.Conversation.Name, "avatarUrl": it.Conversation.AvatarURL,
-			"type": it.Conversation.ClientType()}
+		item = fiber.Map{
+			"id":    it.Root.ID.String(), // = threadRootId
+			"title": clientview.ThreadTitle(it.Root),
+			"root":  h.messageView(it.Root, me.ActorID),
+			"group": fiber.Map{"id": conv.ID.String(), "chatId": chatID, "name": conv.Name,
+				"avatarUrl": conv.AvatarURL, "type": conv.ClientType()},
+			"threadCount": it.ThreadCount,
+			"replyCount":  it.UserReplyCount,
+			// unread RIENG cua thread (moc thread_reads), khong tinh vao dong nhom.
+			"unreadCount":  it.UnreadCount,
+			"mentionCount": it.MentionCount,
+		}
+	} else {
+		// unreadCount/mentionCount: CHI tin goc; threadUnreadCount/threadMentionCount: tong moi thread.
+		item = h.groupView(c, it.Conversation, me)
+		item["groupType"] = item["type"]
+		item["title"] = it.Conversation.Name
 	}
-	item := fiber.Map{
-		"type":           string(it.Kind),
-		"group":          group,
-		"lastActivityAt": it.LastActivityAt,
-		"preview":        clientview.Preview(it.LastMessage),
-		"lastMessage":    nil,
-	}
+	item["type"] = string(it.Kind)
+	item["lastActivityAt"] = it.LastActivityAt
+	item["preview"] = clientview.Preview(it.LastMessage)
+	item["lastMessage"] = nil
 	if it.LastMessage != nil {
 		item["lastMessage"] = h.messageView(it.LastMessage, me.ActorID)
-	}
-	if it.Kind == repository.SidebarThread {
-		item["id"] = it.Root.ID.String() // = threadRootId
-		item["title"] = clientview.ThreadTitle(it.Root)
-		item["root"] = h.messageView(it.Root, me.ActorID)
-		item["threadCount"] = it.ThreadCount
-		item["replyCount"] = it.UserReplyCount
-		// unread RIENG cua thread (moc thread_reads), khong tinh vao dong group.
-		item["unreadCount"] = it.UnreadCount
-		item["mentionCount"] = it.MentionCount
-	} else {
-		item["id"] = it.Conversation.ID.String()
-		item["title"] = it.Conversation.Name
-		// unread CHI tin goc cua nhom; tin trong thread nam o dong thread tuong ung.
-		item["unreadCount"] = it.UnreadCount
-		item["mentionCount"] = it.MentionCount
-		item["pinned"] = it.PinnedAt != nil
-		item["pinnedAt"] = it.PinnedAt
 	}
 	return item
 }

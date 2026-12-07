@@ -120,7 +120,7 @@
       "type": "string"
     },
     {
-      "key": "chat_cursor",
+      "key": "groups_cursor",
       "value": "",
       "type": "string"
     },
@@ -275,7 +275,7 @@
                 "bootstrap"
               ]
             },
-            "description": "**Một request là đủ để vẽ xong sidebar**: `me`, `groups` (chỉ nhóm mình là thành viên, kèm `unreadCount` + `members`), `notifications`, `unreadNotifications`.\n\n`groups[].cms.teams` là danh sách tổ của nhóm — dùng để dựng dropdown ở bước 4.1, **đừng hardcode**.\n\nNgay sau bước này: mở WebSocket (xem mô tả folder).",
+            "description": "**Một request là đủ để vẽ xong sidebar**: `me`, `pinnedGroups` + `groups` (nhóm + thread, dòng nhóm kèm `unreadCount` + `members`), `notifications`, `unreadNotifications`.\n\n`groups[].cms.teams` là danh sách tổ của nhóm — dùng để dựng dropdown ở bước 4.1, **đừng hardcode**.\n\nNgay sau bước này: mở WebSocket (xem mô tả folder).",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -296,8 +296,8 @@
                 "exec": [
                   "pm.test(\"200/201 OK\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
                   "const el = pm.response.json().element;",
-                  "pm.test(\"co du khoa\", () => pm.expect(el).to.include.all.keys([\"me\",\"groups\",\"pinnedChats\",\"chats\",\"chatsPageInfo\",\"notifications\",\"unreadNotifications\"]));",
-                  "const g = (el.groups || [])[0];",
+                  "pm.test(\"co du khoa\", () => pm.expect(el).to.include.all.keys([\"me\",\"groups\",\"pinnedGroups\",\"groupsPageInfo\",\"notifications\",\"unreadNotifications\"]));",
+                  "const g = [...(el.pinnedGroups || []), ...(el.groups || [])].find(x => x.type === \"group\");",
                   "if (g) {",
                   "  pm.collectionVariables.set(\"group_id\", g.chatId || g.id);",
                   "  const t = ((g.cms || {}).teams || [])[0];",
@@ -599,7 +599,7 @@
             "description": "`values` do **CMS** định nghĩa (spec mục 6.2), Chat chuyển nguyên không đọc. `teamId` phải là tổ **thuộc nhóm này** — lấy từ `groups[].cms.teams[].id` ở bước 2.1.\n\n⚠️ **`statusCode: 200` và `ok: true` KHÔNG có nghĩa là tạo được đơn.** Kết quả nghiệp vụ nằm ở `toast.type` và `closeForm`:\n\n```js\nif (el.toast) toast(el.toast.text, el.toast.type);\nif (el.closeForm) closeForm();   // false = chưa xong, giữ form để sửa\n```\n\nGửi tổ không thuộc nhóm → `toast: {type:\"error\", text:\"Chọn tổ thực hiện thuộc nhóm này\"}`, `closeForm: false`.\n\n**Card đơn không đến từ response này.** Nó xuất hiện qua realtime khi CMS đẩy card vào nhóm — FE chỉ cần nghe event `message` và upsert theo `id`.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"values\": {\n    \"kind\": \"task\",\n    \"teamId\": \"{{team_id_cms}}\",\n    \"normItemId\": \"74\",\n    \"title\": \"Banner Tết 2027\",\n    \"brief\": \"Tông đỏ vàng, có logo\",\n    \"quantity\": \"2\",\n    \"size\": \"1200x628\",\n    \"urgencyCode\": \"normal\",\n    \"useAI\": false\n  },\n  \"context\": {\n    \"groupId\": \"{{group_id}}\"\n  }\n}",
+              "raw": "{\n  \"values\": {\n    \"kind\": \"task\",\n    \"teamId\": \"{{team_id_cms}}\",\n    \"normItemId\": \"74\",\n    \"title\": \"Banner Tết 2027\",\n    \"brief\": \"Tông đỏ vàng, có logo\",\n    \"quantity\": \"2\",\n    \"size\": \"1200x628\",\n    \"urgencyCode\": \"normal\",\n    \"useAI\": false,\n    \"assigneeOpenId\": \"\"\n  },\n  \"context\": {\n    \"groupId\": \"{{group_id}}\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -893,13 +893,23 @@
               ],
               "query": [
                 {
-                  "key": "chatTypes",
-                  "value": "group",
+                  "key": "types",
+                  "value": "group,dm",
+                  "disabled": true
+                },
+                {
+                  "key": "search",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
                   "disabled": true
                 }
               ]
             },
-            "description": "Tất cả thứ FE cần khi mở app: `me`, `groups` (chỉ nhóm mình là thành viên, kèm `members` + `sources`/`teamCodes`), `pinnedChats` (nhóm mình đã ghim, ghim gần nhất trước), `chats` (thanh bên kiểu Lark: nhóm + thread trộn chung, trang đầu, **không gồm nhóm đã ghim**) + `chatsPageInfo`, `notifications`, `unreadNotifications`.\n\nMỗi `groups[]` có thêm: `type` (`group` | `dm` = chat riêng với bot → ẩn ô nhập), `avatarUrl` (avatar nhóm từ CMS, rỗng = chưa có), `unreadCount`, `mentionCount` (chỉ tin **gốc**; tin chưa đọc nhắc tới mình → dấu \"@\"), `threadUnreadCount` / `threadMentionCount` (tổng mọi thread của nhóm, đếm riêng), `canMentionAll` (hiện dòng `@all`), `pinned` / `pinnedAt`. `members[]` có `actorId`, `name`, `username`, `avatarUrl` — dùng cho popup gợi ý khi gõ `@`.\n\nTrang sau: `?chatCursor=<chatsPageInfo.nextCursor>` (xem request lazy load).\n\n`chatTypes` (tuỳ chọn): lọc dòng của `chats` — `group` = chỉ nhóm (bỏ dòng thread), `thread` = chỉ thread, `group,thread` hoặc bỏ trống = cả hai (mặc định). Sai → `400 INVALID_CHAT_TYPE`. Không ảnh hưởng `groups` / `pinnedChats`.",
+            "description": "Tất cả thứ FE cần khi mở app: `me`, `pinnedGroups` (nhóm mình đã ghim, ghim gần nhất trước, không phân trang), `groups` (thanh bên kiểu Lark: nhóm + thread trộn chung, hoạt động gần nhất trước, trang đầu, **không gồm nhóm đã ghim**) + `groupsPageInfo`, `notifications`, `unreadNotifications`, `push`, `upload`.\n\n**Dòng `type: \"group\"` (phẳng)**: `id`, `chatId`, `name`, `title`, `groupType` (`group` | `dm` = chat riêng với bot → ẩn ô nhập), `avatarUrl`, `source`, `unreadCount`, `mentionCount` (chỉ tin **gốc**; tin chưa đọc nhắc tới mình → dấu \"@\"), `threadUnreadCount` / `threadMentionCount` (tổng mọi thread của nhóm, đếm riêng), `canMentionAll` (hiện dòng `@all`), `pinned` / `pinnedAt`, `cms` (có `teams`), `members[]` (`actorId`, `name`, `username`, `avatarUrl`, `sources`/`teamCodes` — dùng cho popup gợi ý khi gõ `@`), `preview`, `lastMessage`, `lastActivityAt`.\n\n**Dòng `type: \"thread\"`**: `id` (= threadRootId), `title`, `root`, `threadCount`, `replyCount`, `unreadCount`, `mentionCount` (riêng thread), `group` gọn `{id, chatId, name, avatarUrl, type}`, `preview`, `lastMessage`, `lastActivityAt`.\n\nTrang sau: `?cursor=<groupsPageInfo.nextCursor>` (xem request lazy load). `limit` mặc định 20, tối đa 100.\n\n`types` (tuỳ chọn, ghép bằng dấu phẩy): `group` = nhóm thường (không gồm chat riêng với bot), `dm` = chỉ chat riêng với bot, `thread` = chỉ thread; bỏ trống = tất cả. Vd `group,dm` = mọi nhóm, bỏ thread. Sai → `400 INVALID_TYPE`.\n\n`search` (tuỳ chọn): tìm theo **tên nhóm** (không phân biệt hoa thường); dòng thread giữ lại nếu nhóm chứa nó khớp. Tối đa 100 ký tự (dài hơn → `400 SEARCH_TOO_LONG`).\n\n`types` (`group`/`dm`) và `search` lọc cả `pinnedGroups`.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -920,9 +930,10 @@
                 "exec": [
                   "pm.test(\"200/201 OK\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
                   "const el = pm.response.json().element;",
-                  "pm.test(\"co me + groups\", () => pm.expect(el).to.include.all.keys([\"me\",\"groups\",\"pinnedChats\",\"chats\",\"chatsPageInfo\",\"notifications\",\"unreadNotifications\"]));",
-                  "if (el.groups && el.groups[0]) pm.collectionVariables.set(\"group_id\", el.groups[0].chatId || el.groups[0].id);",
-                  "pm.collectionVariables.set(\"chat_cursor\", (el.chatsPageInfo || {}).nextCursor || \"\");"
+                  "pm.test(\"co me + groups\", () => pm.expect(el).to.include.all.keys([\"me\",\"groups\",\"pinnedGroups\",\"groupsPageInfo\",\"notifications\",\"unreadNotifications\"]));",
+                  "const g = [...(el.pinnedGroups || []), ...(el.groups || [])].find(x => x.type === \"group\");",
+                  "if (g) pm.collectionVariables.set(\"group_id\", g.chatId || g.id);",
+                  "pm.collectionVariables.set(\"groups_cursor\", (el.groupsPageInfo || {}).nextCursor || \"\");"
                 ]
               }
             }
@@ -1342,7 +1353,7 @@
                 "pin"
               ]
             },
-            "description": "Ghim nhóm lên đầu thanh bên — **riêng người gọi**, người khác không bị ảnh hưởng. `{\"pinned\": false}` = bỏ ghim; body rỗng = ghim. Ghim lại nhóm đã ghim = đưa lên trên cùng.\n\nSau đó `bootstrap` trả nhóm trong `pinnedChats` (ghim gần nhất trước) và **bỏ** nó khỏi `chats`; `groups[].pinned = true`. Các tab khác của chính người đó nhận `reload` `{reason: \"group.pinned\"}`.",
+            "description": "Ghim nhóm lên đầu thanh bên — **riêng người gọi**, người khác không bị ảnh hưởng. `{\"pinned\": false}` = bỏ ghim; body rỗng = ghim. Ghim lại nhóm đã ghim = đưa lên trên cùng.\n\nSau đó `bootstrap` trả nhóm trong `pinnedGroups` (ghim gần nhất trước, `pinned = true`) và **bỏ** nó khỏi `groups`. Các tab khác của chính người đó nhận `reload` `{reason: \"group.pinned\"}`.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"pinned\": true\n}",
@@ -1401,7 +1412,7 @@
                 "pin"
               ]
             },
-            "description": "Bỏ ghim — nhóm quay về `chats`, xếp theo hoạt động gần nhất.",
+            "description": "Bỏ ghim — nhóm quay về `groups`, xếp theo hoạt động gần nhất.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"pinned\": false\n}",
@@ -1555,7 +1566,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{base_url}}/api/client/v1/chat/bootstrap?chatCursor={{chat_cursor}}&chatLimit=20",
+              "raw": "{{base_url}}/api/client/v1/chat/bootstrap?cursor={{groups_cursor}}&limit=20",
               "host": [
                 "{{base_url}}"
               ],
@@ -1568,21 +1579,26 @@
               ],
               "query": [
                 {
-                  "key": "chatCursor",
-                  "value": "{{chat_cursor}}"
+                  "key": "cursor",
+                  "value": "{{groups_cursor}}"
                 },
                 {
-                  "key": "chatLimit",
+                  "key": "limit",
                   "value": "20"
                 },
                 {
-                  "key": "chatTypes",
-                  "value": "group",
+                  "key": "types",
+                  "value": "group,dm",
+                  "disabled": true
+                },
+                {
+                  "key": "search",
+                  "value": "",
                   "disabled": true
                 }
               ]
             },
-            "description": "Thanh bên kiểu Lark: `chats` = **nhóm và thread trộn chung**, hoạt động gần nhất trước. Trang đầu nằm sẵn trong `bootstrap`; cuộn xuống thì gọi lại với `chatCursor = chatsPageInfo.nextCursor`.\n\nCó `chatCursor` → **chỉ trả `chats` + `chatsPageInfo`**, không tải lại nhóm / thông báo.\n\nĐang lọc `chatTypes` thì trang sau phải gửi **lại đúng `chatTypes`** (cursor không nhớ bộ lọc).\n\nMỗi dòng: `type` (`group`|`thread`), `id`, `title`, `preview` (\"Người gửi: nội dung\"), `lastActivityAt`, `lastMessage`, `group` (có `type`, `avatarUrl`). Nhóm thêm `unreadCount`, `mentionCount`, `pinned`, `pinnedAt`; thread thêm `root`, `threadCount`, `replyCount`, `unreadCount`, `mentionCount` (riêng thread — không cộng vào dòng nhóm).\n\nNhóm đã ghim không có trong `chats` — chúng nằm ở `pinnedChats` của `bootstrap` trang đầu.",
+            "description": "Thanh bên kiểu Lark: `groups` = **nhóm và thread trộn chung**, hoạt động gần nhất trước. Trang đầu nằm sẵn trong `bootstrap`; cuộn xuống thì gọi lại với `cursor = groupsPageInfo.nextCursor`.\n\nCó `cursor` → **chỉ trả `groups` + `groupsPageInfo`**, không tải lại nhóm ghim / thông báo.\n\nĐang lọc `types` / `search` thì trang sau phải gửi **lại đúng** các tham số đó (cursor không nhớ bộ lọc).\n\nDạng dòng giống `bootstrap`: `type: \"group\"` phẳng (đủ thông tin nhóm, loại nhóm ở `groupType`), `type: \"thread\"` kèm `group` gọn. Nhóm đã ghim không có ở đây — chúng nằm ở `pinnedGroups` của `bootstrap` trang đầu.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -1603,9 +1619,9 @@
                 "exec": [
                   "pm.test(\"200/201 OK\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
                   "const el = pm.response.json().element;",
-                  "pm.test(\"chats la mang\", () => pm.expect(el.chats).to.be.an(\"array\"));",
-                  "pm.test(\"moi dong co type group|thread\", () => pm.expect(el.chats.every(x => [\"group\",\"thread\"].includes(x.type))).to.be.true);",
-                  "pm.collectionVariables.set(\"chat_cursor\", el.chatsPageInfo.nextCursor || \"\");"
+                  "pm.test(\"chi co groups + groupsPageInfo\", () => pm.expect(el).to.have.all.keys([\"groups\",\"groupsPageInfo\"]));",
+                  "pm.test(\"moi dong co type group|thread\", () => pm.expect(el.groups.every(x => [\"group\",\"thread\"].includes(x.type))).to.be.true);",
+                  "pm.collectionVariables.set(\"groups_cursor\", el.groupsPageInfo.nextCursor || \"\");"
                 ]
               }
             }
@@ -1752,10 +1768,10 @@
                 "submit"
               ]
             },
-            "description": "FE gửi `teamId`, `normItemId`, `quantity`, `size`, `urgencyCode`… trong `values`; Chat **không diễn giải**, chuyển nguyên sang CMS trong event `form.submit` rồi trả `toast`/`closeForm` cho UI. Gửi trong thread thì thêm `context.threadRootId`.",
+            "description": "FE gửi `teamId`, `normItemId`, `quantity`, `size`, `urgencyCode`… trong `values`; Chat **không diễn giải**, chuyển nguyên sang CMS trong event `form.submit` rồi trả `toast`/`closeForm` cho UI. Gửi trong thread thì thêm `context.threadRootId`.\n\n`assigneeOpenId` (ô **Người nhận**): `\"\"` / bỏ field = bot tự giao (mặc định); `members[].openId` từ CMS `GET /suggest-assignee` = giao thẳng người đó.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"values\": {\n    \"kind\": \"task\",\n    \"teamId\": \"27\",\n    \"normItemId\": \"74\",\n    \"title\": \"Banner Tết 2027\",\n    \"brief\": \"Tông đỏ vàng, có logo\",\n    \"quantity\": \"2\",\n    \"size\": \"1200x628\",\n    \"urgencyCode\": \"normal\",\n    \"useAI\": false\n  },\n  \"context\": {\n    \"groupId\": \"{{group_id}}\"\n  }\n}",
+              "raw": "{\n  \"values\": {\n    \"kind\": \"task\",\n    \"teamId\": \"27\",\n    \"normItemId\": \"74\",\n    \"title\": \"Banner Tết 2027\",\n    \"brief\": \"Tông đỏ vàng, có logo\",\n    \"quantity\": \"2\",\n    \"size\": \"1200x628\",\n    \"urgencyCode\": \"normal\",\n    \"useAI\": false,\n    \"assigneeOpenId\": \"\"\n  },\n  \"context\": {\n    \"groupId\": \"{{group_id}}\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"

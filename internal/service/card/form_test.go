@@ -28,6 +28,23 @@ func TestFormSubmitFields(t *testing.T) {
 		}
 	})
 
+	// 07/12/2026: o Nguoi nhan — co openId = CMS giao thang nguoi do; rong / khong gui = bot tu giao.
+	// Chat chuyen nguyen ca chuoi rong, khong tu bo hay tu dien.
+	t.Run("assigneeOpenId chuyen nguyen", func(t *testing.T) {
+		for _, want := range []string{"local:c6816fc4-f523-46b3-8893-bd9b43e6abbc", ""} {
+			in := base
+			in.Values = domain.JSONMap{"teamId": "27", "assigneeOpenId": want}
+			v := formSubmitFields(in, "b_1", "wg_1", actor)["values"].(map[string]any)
+			if got, ok := v["assigneeOpenId"]; !ok || got != want {
+				t.Fatalf("assigneeOpenId = %v (co=%v), muon %q", got, ok, want)
+			}
+		}
+		v := formSubmitFields(base, "b_1", "wg_1", actor)["values"].(map[string]any)
+		if _, ok := v["assigneeOpenId"]; ok {
+			t.Fatal("FE khong gui thi Chat khong duoc tu them assigneeOpenId")
+		}
+	})
+
 	t.Run("khong co thread", func(t *testing.T) {
 		f := formSubmitFields(base, "b_1", "wg_1", actor)
 		if _, ok := f["context"].(map[string]any)["threadRootId"]; ok {
