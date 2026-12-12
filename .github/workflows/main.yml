@@ -10,7 +10,7 @@ jobs:
     if: contains(github.repository, 'Akemi1167')
     runs-on: ubuntu-latest
     env:
-      JENKINS_HOST: http://jenskin.abc33.work/generic-webhook-trigger/invoke
+      JENKINS_HOST: ${{ secrets.JENKINS_URL }}
 
     steps:
       - name: Trigger Jenkins
