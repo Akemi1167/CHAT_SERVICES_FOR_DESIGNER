@@ -296,3 +296,66 @@ func TestDriveLinksKeptForEveryViewer(t *testing.T) {
 		t.Fatalf("u_99 khong co nut nao, got %v", got)
 	}
 }
+
+// Card don "Chua nhan" co nguoi duoc giao (CMS 15/12/2026): khoa goc
+// acceptDeadline + o "Han nhan" dang {datetime, countdown}.
+const acceptDeadlineCard = `{
+  "schema": "abc.card/v1",
+  "header": {"code": "WEB-20261118-0006", "kind": "DESIGN", "title": "Banner Tet 2027",
+             "status": {"text": "Chua nhan", "tone": "warning"}},
+  "visibleTo": null,
+  "acceptDeadline": {"armed": true, "armedAt": "2026-11-18T04:40:00.000Z",
+                     "expiresAt": "2026-11-18T04:55:00.000Z", "timeoutMinutes": 15},
+  "elements": [
+    {"type": "fields", "items": [
+      {"label": "Nguoi phu trach", "value": {"actor": "u_68"}, "presence": true},
+      {"label": "Han nhan", "value": {"datetime": "2026-11-18T04:55:00.000Z", "countdown": true}}
+    ]},
+    {"type": "actions", "items": [
+      {"action": "accept_task", "label": "Nhan task", "visibleTo": ["u_68"]}
+    ]}
+  ]
+}`
+
+// Chat khong doc acceptDeadline (CMS tu chuyen nguoi khi qua han), nhung phai
+// tra NGUYEN cho moi nguoi xem: UI dem nguoc theo expiresAt.
+func TestAcceptDeadlineKept(t *testing.T) {
+	var c domain.JSONMap
+	if err := json.Unmarshal([]byte(acceptDeadlineCard), &c); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, viewer := range []string{"u_68", "u_99"} {
+		got := FilterForViewer(c, viewer)
+		a, _ := json.Marshal(got["acceptDeadline"])
+		want := `{"armed":true,"armedAt":"2026-11-18T04:40:00.000Z","expiresAt":"2026-11-18T04:55:00.000Z","timeoutMinutes":15}`
+		if string(a) != want {
+			t.Errorf("%s: acceptDeadline = %s, want %s", viewer, a, want)
+		}
+		fields := elementByType(t, got, "fields")["items"].([]any)
+		v, _ := json.Marshal(fields[1].(map[string]any)["value"])
+		if string(v) != `{"countdown":true,"datetime":"2026-11-18T04:55:00.000Z"}` {
+			t.Errorf("%s: o Han nhan bi sua: %s", viewer, v)
+		}
+	}
+
+	// armed=false (nguoi duoc giao dang ban task khac): armedAt / expiresAt = null
+	// phai giu nguyen la null, khong duoc roi khoa.
+	c["acceptDeadline"] = map[string]any{"armed": false, "armedAt": nil, "expiresAt": nil, "timeoutMinutes": float64(15)}
+	ad := FilterForViewer(c, "u_99")["acceptDeadline"].(map[string]any)
+	for _, k := range []string{"armedAt", "expiresAt"} {
+		if v, ok := ad[k]; !ok || v != nil {
+			t.Errorf("armed=false: %s phai la null, got %v (co=%v)", k, v, ok)
+		}
+	}
+
+	// Trang thai khac: acceptDeadline = null van giu khoa.
+	c["acceptDeadline"] = nil
+	if v, ok := FilterForViewer(c, "u_99")["acceptDeadline"]; !ok || v != nil {
+		t.Errorf("acceptDeadline null bi roi: %v (co=%v)", v, ok)
+	}
+
+	if !CanAct(c, "accept_task", "u_68") || CanAct(c, "accept_task", "u_99") {
+		t.Error("acceptDeadline khong duoc anh huong toi quyen bam accept_task")
+	}
+}

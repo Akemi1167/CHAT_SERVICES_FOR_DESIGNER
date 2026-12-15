@@ -402,11 +402,19 @@ cms_bot = folder(
                                       "title": "Banner Tết 2027",
                                       "status": {"text": "Chưa nhận", "tone": "warning"}},
                            "visibleTo": None,
+                           "acceptDeadline": {"armed": True, "armedAt": "2026-11-18T04:40:00.000Z",
+                                              "expiresAt": "2026-11-18T04:55:00.000Z",
+                                              "timeoutMinutes": 15},
                            "elements": [
                                {"type": "mentions", "items": [
                                    {"role": "code", "text": "WEB-20261118-0006"},
                                    {"role": "assignee", "actor": "{{actor_id}}", "name": "Trần Designer",
                                     "username": "des3"}]},
+                               {"type": "fields", "items": [
+                                   {"label": "Người phụ trách", "value": {"actor": "{{actor_id}}"},
+                                    "presence": True},
+                                   {"label": "Hạn nhận", "value": {"datetime": "2026-11-18T04:55:00.000Z",
+                                                                  "countdown": True}}]},
                                {"type": "button", "text": "Nhận task",
                                 "action": "accept_task", "visibleTo": ["{{actor_id}}"]}]},
                   "mentions": ["{{actor_id}}"]},
@@ -414,7 +422,9 @@ cms_bot = folder(
                  "`mentions` (tuỳ chọn) = actorId được tag trên card → Chat đánh dấu \"@ bạn\" "
                  "(`mentionCount` của nhóm) cho tới khi họ đọc. Chat **không** gửi thông báo cho "
                  "những người này (CMS đã gửi qua `/bot/v1/notifications`). Người ngoài nhóm bị bỏ qua. "
-                 "`POST /bot/v1/messages/:id/thread` nhận cùng field.",
+                 "`POST /bot/v1/messages/:id/thread` nhận cùng field.\n\n"
+                 "`card.acceptDeadline` (đơn Chưa nhận có người được giao) + ô \"Hạn nhận\" "
+                 "`{datetime, countdown}`: Chat lưu và trả nguyên cho UI, không tự đổi trạng thái khi quá hạn.",
             auth={"type": "noauth"},
             tests=(OK, 'const d = pm.response.json();',
                    'pm.collectionVariables.set("card_message_id", d.messageId);',

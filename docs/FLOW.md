@@ -333,7 +333,8 @@ object nào có khoá `action` là một nút — nằm trong `actions.items[]`,
 `{"type":"button","text":…,"action":…}`, đều được.
 
 **Lọc theo `visibleTo` chỉ bỏ đúng một thứ**: object có `visibleTo` không chứa người xem. Mọi
-phần tử / khoá Chat không nhận ra (`parts`, `links`, `form.rows`, trường form kiểu `parts`…) và
+phần tử / khoá Chat không nhận ra (`parts`, `links`, `form.rows`, trường form kiểu `parts`,
+khoá gốc `acceptDeadline`, ô `fields` dạng `{datetime, countdown}`…) và
 giá trị `null` được giữ **nguyên**. `parts.items[].assignee.actor` là dữ liệu hiển thị, không
 phải `visibleTo` — Chat không lọc theo nó.
 

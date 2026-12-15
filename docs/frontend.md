@@ -688,6 +688,24 @@ Card mới tạo **chưa có** khối này — vài giây sau CMS `PATCH` card l
 và gửi thêm một tin markdown vào thread. Cả hai tới qua realtime `message`; FE chỉ cần upsert theo
 `id` (version lớn hơn mới thay) là card tự hiện khối Drive. Chi tiết: [FLOW.md › G1](FLOW.md#g1-link-google-drive-của-đơn).
 
+**Hạn nhận task — `card.acceptDeadline`** (từ 15/12/2026, theo CMS `CHAT_SERVICE_UI_API.md` mục 2):
+card đơn **Chưa nhận** đã có người được giao có thêm khoá gốc
+
+```json
+"acceptDeadline": { "armed": true, "armedAt": "2026-11-18T04:40:00.000Z",
+                    "expiresAt": "2026-11-18T04:55:00.000Z", "timeoutMinutes": 15 }
+```
+
+và ô `fields` **"Hạn nhận"** = `{ "datetime": "<ISO>", "countdown": true }` (giờ + đếm ngược
+"còn 12:30" / "quá 2′"), hoặc là chuỗi `"Chờ xong task đang làm · 15' khi trống task"` khi
+`armed: false` (người được giao đang bận, đồng hồ chưa chạy, `armedAt` / `expiresAt` = `null`).
+Trạng thái khác: `acceptDeadline = null` hoặc không có khoá.
+
+- UI hiện "Còn mm:ss để nhận" theo `expiresAt`. Hết giờ **không** tự đổi trạng thái — CMS tự
+  chuyển người khác / trả về Xếp hàng rồi `PATCH` card mới (`cardVersion` lớn hơn) tới qua realtime.
+- Lúc đồng hồ bắt đầu (`armed: false → true`) CMS cũng gửi lại card, nên FE không cần hỏi lại.
+- Chat **không đọc** khối này, chỉ chuyển nguyên (mọi người xem đều thấy, không lọc theo `visibleTo`).
+
 **Tin trong thread là markdown** (`**đậm**`, `[chữ](url)`) và xuống dòng bằng `\n` đơn. Markdown
 chuẩn coi `\n` đơn là dấu cách → cả tin dính thành một dòng. Bật chế độ xuống dòng cứng
 (vd `remark-breaks`, `marked` với `breaks: true`).

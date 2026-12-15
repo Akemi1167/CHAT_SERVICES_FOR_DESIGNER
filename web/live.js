@@ -187,6 +187,36 @@
       (h.title ? `<strong>${esc(h.title)}</strong>` : '');
   }
 
+  // Gia tri o fields: chuoi, {actor} hoac {datetime, countdown} (vd o "Han nhan" — acceptDeadline).
+  function fieldValueHTML(v) {
+    if (v == null || typeof v !== 'object') return esc(v);
+    if (v.datetime) {
+      const at = new Date(v.datetime);
+      const day = at.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+      return `${esc(hhmm(at))} ${esc(day)}` + (v.countdown
+        ? ` <span class="card-countdown" data-countdown="${esc(v.datetime)}">${esc(countdownText(v.datetime))}</span>` : '');
+    }
+    if (v.actor) {
+      const g = activeGroup();
+      const mem = g && g.members.find(m => m.actorId === v.actor || m.userId === v.actor);
+      return esc((mem && mem.name) || v.actor);
+    }
+    return esc(JSON.stringify(v));
+  }
+
+  // "con 12:30" / "qua 2′" — CMS tu chuyen nguoi khi qua han, UI chi hien thi.
+  function countdownText(iso) {
+    const ms = new Date(iso).getTime() - Date.now();
+    if (Number.isNaN(ms)) return '';
+    const sec = Math.floor(Math.abs(ms) / 1000);
+    if (ms < 0) return `· quá ${Math.max(1, Math.floor(sec / 60))}′`;
+    const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s2 = String(sec % 60).padStart(2, '0');
+    return h ? `· còn ${h}h${String(m).padStart(2, '0')}` : `· còn ${m}:${s2}`;
+  }
+  setInterval(() => document.querySelectorAll('[data-countdown]').forEach(el => {
+    el.textContent = countdownText(el.dataset.countdown);
+  }), 1000);
+
   function cardElementHTML(el, msgId) {
     if (el == null) return '';
     if (typeof el === 'string') return `<div class="message-text">${esc(el)}</div>`;
@@ -212,7 +242,7 @@
         const rows = el.items || el.fields || (el.label !== undefined ? [el] : []);
         if (!rows.length) return '';
         return `<dl class="card-fields">${rows.map(f =>
-          `<dt>${esc(f.label || f.name || '')}</dt><dd>${esc(f.value ?? f.text ?? '')}</dd>`).join('')}</dl>`;
+          `<dt>${esc(f.label || f.name || '')}</dt><dd>${fieldValueHTML(f.value ?? f.text ?? '')}</dd>`).join('')}</dl>`;
       }
 
       case 'button': {
