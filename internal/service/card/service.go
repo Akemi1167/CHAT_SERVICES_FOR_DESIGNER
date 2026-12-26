@@ -95,7 +95,7 @@ func (s *Service) SubmitForm(ctx context.Context, in SubmitFormInput) (*Result, 
 }
 
 // formSubmitFields dung phan rieng cua event form.submit (khung chung do cms.BuildEvent them).
-// values chuyen NGUYEN (ke ca useAI) — Chat khong doc noi dung.
+// values chuyen NGUYEN (ke ca useAI, attachmentIds) — Chat khong doc noi dung.
 func formSubmitFields(in SubmitFormInput, botID, groupID string, actor map[string]any) map[string]any {
 	ctx := map[string]any{"groupId": groupID}
 	if in.ThreadID != nil {
@@ -171,7 +171,7 @@ func (s *Service) RunAction(ctx context.Context, in ActionInput) (*Result, error
 
 	out := &Result{OK: resp.OK, Toast: resp.Toast, CloseForm: resp.CloseForm, MessageID: &msg.ID}
 
-	if resp.OK {
+	if accepted(resp) {
 		// Card duoc sua tai cho => ghi them 1 dong vao thread cua card de giu dien bien.
 		// Card nam trong thread (card tung phan) thi ghi vao thread goc — thread chi 1 cap.
 		threadID := msg.ID
@@ -215,6 +215,12 @@ func (s *Service) RunAction(ctx context.Context, in ActionInput) (*Result, error
 	out.Card = FilterForViewer(newCard, actor.ActorID)
 	out.CardVersion = resp.CardVersion
 	return out, nil
+}
+
+// accepted: CMS da THUC HIEN thao tac. Tu choi nghiep vu (het luot sua anh AI, sai
+// trang thai...) van la ok=true nhung toast.type="error" => khong ghi dong dien bien.
+func accepted(resp *cms.WebhookResponse) bool {
+	return resp.OK && (resp.Toast == nil || resp.Toast.Type != "error")
 }
 
 // ApplyCardPatch dung cho Bot API PATCH /bot/v1/messages/:id (CMS chu dong sua card).

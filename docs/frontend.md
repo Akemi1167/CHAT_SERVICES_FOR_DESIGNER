@@ -414,7 +414,7 @@ mà không có `messageId`. Một request trả đủ để vẽ panel: card + k
 
 | Field | Ý nghĩa |
 |---|---|
-| `card` | tin chứa card mới nhất có mã này — **đã lọc `visibleTo`**, `actions` = nút người xem được bấm |
+| `card` | tin chứa card đơn mới nhất có mã này (bỏ qua card ảnh AI cùng mã) — **đã lọc `visibleTo`**, `actions` = nút người xem được bấm |
 | `links` | các phần tử `{"type":"links"}` của card (vd "Google Drive"). `[]` = CMS chưa gửi (đang tạo folder / đơn không có Drive) |
 | `activity` | dòng diễn biến bot / hệ thống trong thread, cũ → mới (vd "Đã giao…", tin Drive, "SKY · Nhận task") |
 | `discussion` | tin **người dùng** trao đổi trong thread, cũ → mới. Rỗng → hiện "Chưa có trao đổi" |
@@ -599,7 +599,7 @@ Card do backend dựng; **FE chỉ render, không tự suy luận quyền**.
   `POST /api/client/v1/chat/messages/:id/actions` `{ "action": "submit_work", "values": {…} }`
   → trả `{ ok, toast: {type,text}, closeForm, card, cardVersion }`.
   Hiện `toast`; nếu có `card` mới thì thay card tại chỗ (so `cardVersion` lớn hơn mới thay).
-- CMS trả `ok: true` → server ghi thêm 1 tin `type: "system"` vào **thread của card**
+- CMS trả `ok: true` và `toast.type` khác `"error"` → server ghi thêm 1 tin `type: "system"` vào **thread của card**
   (`text` = `"<tên> · <chữ trên nút>"`, `metadata.kind = "card_action"`, kèm `action`, `values`,
   `card_message_id`). Tin này tới qua realtime như tin thường — FE không phải tự thêm.
 - Người không được phép → `403 action_not_allowed` (server chặn, không phụ thuộc UI).
@@ -610,7 +610,7 @@ Card do backend dựng; **FE chỉ render, không tự suy luận quyền**.
 { "values": { "kind": "task", "teamId": "27", "normItemId": "74",
               "title": "Banner Tết 2027", "brief": "Tông đỏ vàng, có logo",
               "quantity": "2", "size": "1200x628", "urgencyCode": "normal", "useAI": false,
-              "assigneeOpenId": "" },
+              "assigneeOpenId": "", "attachmentIds": [812, 813] },
   "context": { "groupId": "<chatId hoặc id nhóm>", "threadRootId": "<tuỳ chọn>" } }
 ```
 
@@ -628,6 +628,7 @@ Card do backend dựng; **FE chỉ render, không tự suy luận quyền**.
 | `values.urgencyCode` | | mức độ gấp, vd `"normal"` (mã do CMS định nghĩa) |
 | `values.useAI` | | bật/tắt AI cho yêu cầu (`true`/`false`) — nằm **trong** `values`, không có object `ai` riêng |
 | `values.assigneeOpenId` | | ô **Người nhận** (sau Tổ / Hạng mục) — `members[].openId` từ CMS `GET /suggest-assignee`. **Mặc định không chọn** (dòng "Bot tự giao (dự kiến: …)") → gửi `""` hoặc bỏ field = bot tự giao. Chỉ gửi openId khi người order **chủ động chọn** một người → CMS giao thẳng người đó (kể cả đang bận); người không thuộc tổ / nghỉ phép → CMS trả `toast.type: "error"` |
+| `values.attachmentIds` | | mảng id (số) tệp đính kèm ở **Nội dung yêu cầu**, theo thứ tự người dùng chọn — xem [Tệp đính kèm](#tệp-đính-kèm-của-form--nút-trên-card-qua-cms). Không có tệp → `[]` / bỏ field |
 
 **Ô Người nhận** (từ 07/12/2026, theo CMS `CHAT_SERVICE_UI_API.md` A12 + `WEB_CHAT_UI_API.md` 2.2):
 
@@ -705,6 +706,52 @@ Trạng thái khác: `acceptDeadline = null` hoặc không có khoá.
   chuyển người khác / trả về Xếp hàng rồi `PATCH` card mới (`cardVersion` lớn hơn) tới qua realtime.
 - Lúc đồng hồ bắt đầu (`armed: false → true`) CMS cũng gửi lại card, nên FE không cần hỏi lại.
 - Chat **không đọc** khối này, chỉ chuyển nguyên (mọi người xem đều thấy, không lọc theo `visibleTo`).
+
+#### Tệp đính kèm của form / nút trên card (qua CMS)
+
+Từ 24/12/2026, theo CMS `WEB_CHAT_UI_API.md` 2.0b. Dùng cho `create_task` và mọi trường form
+`type: "attachments"` trên card. **Khác** với [upload tệp của tin nhắn](#upload-tệp): file đi qua API
+**CMS**, Chat chỉ chuyển nguyên mảng id, không kiểm và không lưu tệp.
+
+1. CMS `POST /attachments/presign` `{groupId, fileName, size}` → `{id, uploadUrl, method, contentType, expiresIn}`
+2. `PUT uploadUrl`, header `Content-Type` **đúng bằng** `contentType`, không kèm `Authorization`
+3. CMS `POST /attachments/confirm` `{id}` → `{id, name, url, mime, kind, size, width, height, aiReadable}`
+4. Gửi mảng id trong `values`
+
+- Upload ngay khi chọn; chặn nút Gửi khi còn tệp đang tải / lỗi. Bỏ tệp khỏi form = bỏ `id`.
+- Form tạo đơn: chỉ hiện khi CMS `GET /forms/create_task` trả `attachments.enabled = true`, giới hạn theo
+  `maxFiles` / `maxSize` / `extensions` ở đó. Mỗi `id` chỉ người upload dùng được, cho **1 đơn**.
+- Đơn tạo xong: card có thêm khối `links` "Tệp đính kèm (n)" → cũng nằm trong `links` của `GET /chat/cards/:code`.
+- Tick **Sử dụng AI**: AI đọc tối đa 3 ảnh đầu có `aiReadable = true` làm ảnh tham chiếu.
+
+#### Card ảnh AI + nút "Yêu cầu sửa ảnh" (`edit_ai_image`)
+
+Card trạng thái AI là tin bot **trong thread** của card đơn: `header.kind = "AI"`, `header.code` **trùng mã đơn**,
+có phần tử `progress` / `image` / `links`. Vẽ gọn: không có "Xem yêu cầu" / "Chi tiết đơn hàng".
+`GET /chat/cards/:code` luôn trả card **đơn** ở `card`; card AI nằm trong `activity`.
+
+Từ 24/12/2026, card AI mới nhất **đã xong** có nút `edit_ai_image` (người order, người nhận, admin, trợ lý):
+
+```json
+{ "action": "edit_ai_image", "label": "Yêu cầu sửa ảnh", "placement": "secondary",
+  "form": { "title": "Yêu cầu sửa ảnh · Bản 1", "submitLabel": "Gửi AI sửa", "fields": [
+    { "name": "instruction", "type": "textarea", "required": true, "maxLength": 1000 },
+    { "name": "attachmentIds", "type": "attachments", "required": false, "maxFiles": 3,
+      "mimes": ["image/jpeg", "image/png", "image/webp"] } ] } }
+```
+
+Gửi như mọi nút card, `messageId` = id **card AI trong thread** (không phải card đơn):
+
+```bash
+curl -s -X POST "http://localhost:8080/api/client/v1/chat/messages/$AI_CARD/actions" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"action":"edit_ai_image","values":{"instruction":"Đổi nền sang xanh đậm","attachmentIds":[812]}}'
+```
+
+- Response chỉ có `toast` + `closeForm`, **không** có `card`. Card "Bản 2", "Bản 3"… tới sau qua realtime là
+  **tin mới** trong thread; card cũ được cập nhật để gỡ nút, giữ ảnh cũ để so sánh.
+- Trường `attachments`: không chọn → `[]`. Chưa vẽ trường này thì vẫn gửi được `instruction`.
+- Tối đa 5 lần / đơn, hết lượt nút biến mất. Bị từ chối → `toast.type: "error"`, `closeForm: false`: giữ form mở.
 
 **Tin trong thread là markdown** (`**đậm**`, `[chữ](url)`) và xuống dòng bằng `\n` đơn. Markdown
 chuẩn coi `\n` đơn là dấu cách → cả tin dính thành một dòng. Bật chế độ xuống dòng cứng

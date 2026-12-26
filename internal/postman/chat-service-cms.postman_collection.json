@@ -120,6 +120,11 @@
       "type": "string"
     },
     {
+      "key": "ai_card_message_id",
+      "value": "",
+      "type": "string"
+    },
+    {
       "key": "groups_cursor",
       "value": "",
       "type": "string"
@@ -1070,6 +1075,57 @@
                 "exec": [
                   "pm.test(\"200/201 OK\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
                   "pm.test(\"co messageId\", () => pm.expect(pm.response.json()).to.have.property(\"messageId\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Card ảnh AI vào thread",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/bot/v1/messages/{{card_message_id}}/thread",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "bot",
+                "v1",
+                "messages",
+                "{{card_message_id}}",
+                "thread"
+              ]
+            },
+            "description": "Card trạng thái AI (`header.kind: \"AI\"`) mang **cùng mã** với card đơn; `GET /chat/cards/:code` bỏ qua card này. Nút `edit_ai_image` chỉ có khi ảnh đã xong.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bot\": {\n    \"id\": 1,\n    \"name\": \"Demo Designer Bot\"\n  },\n  \"card\": {\n    \"schema\": \"abc.card/v1\",\n    \"header\": {\n      \"code\": \"WEB-20261118-0006\",\n      \"kind\": \"AI\",\n      \"title\": \"Ảnh tham khảo AI · 1200x628\",\n      \"status\": {\n        \"text\": \"Xong\",\n        \"tone\": \"success\"\n      }\n    },\n    \"elements\": [\n      {\n        \"type\": \"image\",\n        \"url\": \"https://example.com/ai.png\",\n        \"width\": 1200,\n        \"height\": 628,\n        \"alt\": \"Ảnh AI tham khảo\"\n      },\n      {\n        \"type\": \"actions\",\n        \"items\": [\n          {\n            \"action\": \"edit_ai_image\",\n            \"label\": \"Yêu cầu sửa ảnh\",\n            \"placement\": \"secondary\",\n            \"visibleTo\": [\n              \"{{actor_id}}\"\n            ],\n            \"form\": {\n              \"title\": \"Yêu cầu sửa ảnh · Bản 1\",\n              \"submitLabel\": \"Gửi AI sửa\",\n              \"fields\": [\n                {\n                  \"name\": \"instruction\",\n                  \"type\": \"textarea\",\n                  \"label\": \"Nội dung cần sửa\",\n                  \"required\": true,\n                  \"maxLength\": 1000\n                },\n                {\n                  \"name\": \"attachmentIds\",\n                  \"type\": \"attachments\",\n                  \"label\": \"Ảnh tham chiếu thêm (tuỳ chọn)\",\n                  \"required\": false,\n                  \"maxFiles\": 3,\n                  \"mimes\": [\n                    \"image/jpeg\",\n                    \"image/png\",\n                    \"image/webp\"\n                  ]\n                }\n              ]\n            }\n          }\n        ]\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200/201 OK\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "pm.collectionVariables.set(\"ai_card_message_id\", pm.response.json().messageId);"
                 ]
               }
             }

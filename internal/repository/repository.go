@@ -217,7 +217,8 @@ type MessageRepository interface {
 	LastRootMessages(ctx context.Context, convIDs []uuid.UUID) (map[uuid.UUID]domain.Message, error)
 	// LastInThreads: tin moi nhat cua tung thread (de hien dong xem truoc tren sidebar).
 	LastInThreads(ctx context.Context, rootIDs []uuid.UUID) (map[uuid.UUID]domain.Message, error)
-	// GetCardByCode tra card MOI NHAT co card.header.code = code (vd "WEB-20261123-0001").
+	// GetCardByCode tra card DON moi nhat co card.header.code = code (vd "WEB-20261123-0001").
+	// Bo qua card trang thai anh AI (header.kind = "AI"): cung ma nhung khong phai card don.
 	GetCardByCode(ctx context.Context, code string) (*domain.Message, error)
 	// Locations tra vi tri cua nhieu tin cung luc (tranh N+1); id khong ton tai thi vang mat.
 	Locations(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]MessageLocation, error)

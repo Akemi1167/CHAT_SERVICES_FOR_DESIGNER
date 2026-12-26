@@ -39,6 +39,8 @@ CREATE_TASK_VALUES_SAMPLE = {
     "useAI": False,
     # O Nguoi nhan (07/12/2026): "" = bot tu giao (mac dinh); openId tu CMS GET /suggest-assignee = giao thang.
     "assigneeOpenId": "",
+    # Tep dinh kem (24/12/2026): mang id tu CMS POST /attachments/confirm, vd [812, 813]. Moi id dung cho 1 don.
+    "attachmentIds": [],
 }
 
 
@@ -473,6 +475,30 @@ cms_bot = folder(
             body={"text": "Đã giao Trần Designer · Chờ nhận task.", "bot": {"id": 1, "name": "Demo Designer Bot"}},
             auth={"type": "noauth"},
             tests=(OK, 'pm.test("co messageId", () => pm.expect(pm.response.json()).to.have.property("messageId"));')),
+        req("Card ảnh AI vào thread", "POST", "/bot/v1/messages/{{card_message_id}}/thread",
+            body={"bot": {"id": 1, "name": "Demo Designer Bot"},
+                  "card": {"schema": "abc.card/v1",
+                           "header": {"code": "WEB-20261118-0006", "kind": "AI",
+                                      "title": "Ảnh tham khảo AI · 1200x628",
+                                      "status": {"text": "Xong", "tone": "success"}},
+                           "elements": [
+                               {"type": "image", "url": "https://example.com/ai.png",
+                                "width": 1200, "height": 628, "alt": "Ảnh AI tham khảo"},
+                               {"type": "actions", "items": [
+                                   {"action": "edit_ai_image", "label": "Yêu cầu sửa ảnh",
+                                    "placement": "secondary", "visibleTo": ["{{actor_id}}"],
+                                    "form": {"title": "Yêu cầu sửa ảnh · Bản 1", "submitLabel": "Gửi AI sửa",
+                                             "fields": [
+                                                 {"name": "instruction", "type": "textarea",
+                                                  "label": "Nội dung cần sửa", "required": True, "maxLength": 1000},
+                                                 {"name": "attachmentIds", "type": "attachments",
+                                                  "label": "Ảnh tham chiếu thêm (tuỳ chọn)", "required": False,
+                                                  "maxFiles": 3,
+                                                  "mimes": ["image/jpeg", "image/png", "image/webp"]}]}}]}]}},
+            auth={"type": "noauth"},
+            desc="Card trạng thái AI (`header.kind: \"AI\"`) mang **cùng mã** với card đơn; "
+                 "`GET /chat/cards/:code` bỏ qua card này. Nút `edit_ai_image` chỉ có khi ảnh đã xong.",
+            tests=(OK, 'pm.collectionVariables.set("ai_card_message_id", pm.response.json().messageId);')),
         req("Card vào thread (chia task)", "POST", "/bot/v1/messages/{{card_message_id}}/thread",
             body={"bot": {"id": 1, "name": "Designer Bot"},
                   "card": {"schema": "abc.card/v1",
@@ -754,6 +780,17 @@ cms_client = folder(
             auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
             tests=('pm.test("200 (CMS) hoac 400/403 (fake / khong co quyen)",'
                    ' () => pm.expect(pm.response.code).to.be.oneOf([200, 400, 403]));',)),
+        req("Yêu cầu sửa ảnh AI (edit_ai_image)", "POST",
+            "/api/client/v1/chat/messages/{{ai_card_message_id}}/actions",
+            body={"action": "edit_ai_image",
+                  "values": {"instruction": "Đổi nền sang xanh đậm, giữ nguyên chiếc cúp", "attachmentIds": []}},
+            desc="`:id` = **card ảnh AI trong thread** (`header.kind: \"AI\"`), không phải card đơn — lấy từ "
+                 "\"Card ảnh AI vào thread\" (Bot API). `attachmentIds`: tối đa 3 ảnh đã upload qua CMS.\n\n"
+                 "CMS trả `toast` + `closeForm`, **không** trả `card`; bản mới tới sau dưới dạng card mới trong thread. "
+                 "Bị từ chối → `toast.type: \"error\"`, `closeForm: false`.",
+            auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
+            tests=('pm.test("200 (CMS) hoac 400/403 (fake / khong co quyen / chua co card AI)",'
+                   ' () => pm.expect(pm.response.code).to.be.oneOf([200, 400, 403]));',)),
         req("Gửi form tạo yêu cầu", "POST", "/api/client/v1/chat/forms/create_task/submit",
             body={"values": CREATE_TASK_VALUES_SAMPLE,
                   "context": {"groupId": "{{group_id}}"}},
@@ -761,7 +798,9 @@ cms_client = folder(
                  "Chat **không diễn giải**, chuyển nguyên sang CMS trong event `form.submit` rồi trả "
                  "`toast`/`closeForm` cho UI. Gửi trong thread thì thêm `context.threadRootId`.\n\n"
                  "`assigneeOpenId` (ô **Người nhận**): `\"\"` / bỏ field = bot tự giao (mặc định); "
-                 "`members[].openId` từ CMS `GET /suggest-assignee` = giao thẳng người đó.",
+                 "`members[].openId` từ CMS `GET /suggest-assignee` = giao thẳng người đó.\n\n"
+                 "`attachmentIds`: id tệp đã upload qua CMS (`/attachments/presign` → PUT → `/attachments/confirm`), "
+                 "vd `[812, 813]`; Chat chuyển nguyên, không xử lý file.",
             auth={"type": "bearer", "bearer": [{"key": "token", "value": "{{cms_token}}", "type": "string"}]},
             tests=('pm.test("200 (OK) / 400 (chua bat CMS) / 403 (token khong thuoc nhom)",'
                    ' () => pm.expect(pm.response.code).to.be.oneOf([200, 400, 403]));',)),
@@ -1534,6 +1573,8 @@ collection = {
         {"key": "card_action", "value": "", "type": "string"},
         {"key": "actor_id", "value": "", "type": "string"},
         {"key": "card_message_id", "value": "", "type": "string"},
+        # Card anh AI trong thread, do request "Card ảnh AI vào thread" luu.
+        {"key": "ai_card_message_id", "value": "", "type": "string"},
         # Cursor trang thanh ben (chats) tiep theo, do request Bootstrap luu (lazy load).
         {"key": "groups_cursor", "value": "", "type": "string"},
         # Ma don tren card (header.code) — trung voi card mau cua request "Gửi card vào nhóm".

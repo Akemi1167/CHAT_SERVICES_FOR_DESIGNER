@@ -271,7 +271,7 @@ hợp đồng: `message` · `read` · `notification` · `presence` · `user` · 
 
 FE gửi `teamId`, `normItemId`, `title`, `brief`, `quantity`, `size`, `urgencyCode`… trong `values` của
 `POST forms/create_task/submit` — Chat **không diễn giải**, chuyển nguyên sang CMS trong
-`form.submit.values` (danh sách field, kể cả `useAI`: `docs/frontend.md` › Tạo yêu cầu).
+`form.submit.values` (danh sách field, kể cả `useAI`, `attachmentIds`: `docs/frontend.md` › Tạo yêu cầu).
 
 Bộ API `/api/v1/*` (envelope `{data, meta}`) vẫn giữ cho Postman/CLI/dịch vụ nội bộ.
 

@@ -243,6 +243,8 @@ func (r *MessageRepo) GetCardByCode(ctx context.Context, code string) (*domain.M
 	// Bieu thuc phai trung voi index ix_messages_card_code (migration 000007).
 	err := r.db(ctx).Preload("Attachments").Preload("Sender").
 		Where("card IS NOT NULL AND card -> 'header' ->> 'code' = ?", code).
+		// Card anh AI (trong thread) mang CUNG ma voi card don va luon moi hon.
+		Where("card -> 'header' ->> 'kind' IS DISTINCT FROM ?", domain.CardKindAI).
 		Order("created_at DESC").
 		First(&m).Error
 	if err != nil {

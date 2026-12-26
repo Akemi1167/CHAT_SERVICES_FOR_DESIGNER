@@ -1,6 +1,7 @@
 package card
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
@@ -42,6 +43,22 @@ func TestFormSubmitFields(t *testing.T) {
 		v := formSubmitFields(base, "b_1", "wg_1", actor)["values"].(map[string]any)
 		if _, ok := v["assigneeOpenId"]; ok {
 			t.Fatal("FE khong gui thi Chat khong duoc tu them assigneeOpenId")
+		}
+	})
+
+	// 24/12/2026: tep dinh kem upload qua CMS, Chat chi chuyen mang id (giu kieu so + thu tu).
+	t.Run("attachmentIds chuyen nguyen", func(t *testing.T) {
+		in := base
+		in.Values = nil
+		if err := json.Unmarshal([]byte(`{"teamId":"27","attachmentIds":[813,812]}`), &in.Values); err != nil {
+			t.Fatal(err)
+		}
+		out, err := json.Marshal(formSubmitFields(in, "b_1", "wg_1", actor)["values"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := `{"attachmentIds":[813,812],"teamId":"27"}`; string(out) != want {
+			t.Fatalf("values = %s, muon %s", out, want)
 		}
 	})
 

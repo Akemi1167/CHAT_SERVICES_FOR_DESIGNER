@@ -7,6 +7,10 @@ import (
 	"gorm.io/gorm"
 )
 
+// CardKindAI = card.header.kind cua card trang thai AI tao / sua anh: tin bot trong
+// thread card don, mang CUNG header.code voi card don.
+const CardKindAI = "AI"
+
 type Message struct {
 	ID             uuid.UUID   `gorm:"type:uuid;primaryKey" json:"id"`
 	ConversationID uuid.UUID   `gorm:"type:uuid;not null;index:ix_msg_conv_created,priority:1" json:"conversation_id"`

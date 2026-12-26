@@ -120,6 +120,11 @@
       "type": "string"
     },
     {
+      "key": "ai_card_message_id",
+      "value": "",
+      "type": "string"
+    },
+    {
       "key": "groups_cursor",
       "value": "",
       "type": "string"
@@ -683,7 +688,7 @@
             "description": "Chiều **FE → Chat → CMS**, gọi **đồng bộ** (chờ CMS trả lời) vì UI cần kết quả ngay.\n\nChat **không đọc `values`** — chỉ ký HMAC rồi chuyển nguyên sang CMS. Thêm trường mới vào form thì không phải sửa Chat.\n\n⚠️ **`statusCode: 200` và `ok: true` KHÔNG có nghĩa là tạo được đơn.** Chúng chỉ nói \"Chat chuyển sang CMS được\" và \"CMS xử lý được request\". Kết quả nghiệp vụ nằm ở `toast.type` và `closeForm`:\n\n- `toast.type: \"success\"` + `closeForm: true` → đơn đã tạo\n- `toast.type: \"error\"` + `closeForm: false` → CMS từ chối, giữ form để sửa\n\nLỗi hay gặp: `\"Chọn tổ thực hiện thuộc nhóm này\"` — `teamId` không thuộc nhóm. Bước 2.1 đã lấy đúng tổ vào `team_id_cms`; nếu nhóm không có tổ nào thì biến rỗng và bước này sẽ bị từ chối.\n\n**Bước này không tạo tin nào trong nhóm** — chỉ trả `toast`. Card đơn đến từ 4.3.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"values\": {\n    \"kind\": \"task\",\n    \"teamId\": \"{{team_id_cms}}\",\n    \"normItemId\": \"74\",\n    \"title\": \"FLOW · Banner Tết\",\n    \"brief\": \"Tông đỏ vàng, có logo\",\n    \"quantity\": \"2\",\n    \"size\": \"1200x628\",\n    \"urgencyCode\": \"normal\",\n    \"useAI\": false,\n    \"assigneeOpenId\": \"\"\n  },\n  \"context\": {\n    \"groupId\": \"{{group_id}}\"\n  }\n}",
+              "raw": "{\n  \"values\": {\n    \"kind\": \"task\",\n    \"teamId\": \"{{team_id_cms}}\",\n    \"normItemId\": \"74\",\n    \"title\": \"FLOW · Banner Tết\",\n    \"brief\": \"Tông đỏ vàng, có logo\",\n    \"quantity\": \"2\",\n    \"size\": \"1200x628\",\n    \"urgencyCode\": \"normal\",\n    \"useAI\": false,\n    \"assigneeOpenId\": \"\",\n    \"attachmentIds\": []\n  },\n  \"context\": {\n    \"groupId\": \"{{group_id}}\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3077,6 +3082,57 @@
           ]
         },
         {
+          "name": "Card ảnh AI vào thread",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/bot/v1/messages/{{card_message_id}}/thread",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "bot",
+                "v1",
+                "messages",
+                "{{card_message_id}}",
+                "thread"
+              ]
+            },
+            "description": "Card trạng thái AI (`header.kind: \"AI\"`) mang **cùng mã** với card đơn; `GET /chat/cards/:code` bỏ qua card này. Nút `edit_ai_image` chỉ có khi ảnh đã xong.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bot\": {\n    \"id\": 1,\n    \"name\": \"Demo Designer Bot\"\n  },\n  \"card\": {\n    \"schema\": \"abc.card/v1\",\n    \"header\": {\n      \"code\": \"WEB-20261118-0006\",\n      \"kind\": \"AI\",\n      \"title\": \"Ảnh tham khảo AI · 1200x628\",\n      \"status\": {\n        \"text\": \"Xong\",\n        \"tone\": \"success\"\n      }\n    },\n    \"elements\": [\n      {\n        \"type\": \"image\",\n        \"url\": \"https://example.com/ai.png\",\n        \"width\": 1200,\n        \"height\": 628,\n        \"alt\": \"Ảnh AI tham khảo\"\n      },\n      {\n        \"type\": \"actions\",\n        \"items\": [\n          {\n            \"action\": \"edit_ai_image\",\n            \"label\": \"Yêu cầu sửa ảnh\",\n            \"placement\": \"secondary\",\n            \"visibleTo\": [\n              \"{{actor_id}}\"\n            ],\n            \"form\": {\n              \"title\": \"Yêu cầu sửa ảnh · Bản 1\",\n              \"submitLabel\": \"Gửi AI sửa\",\n              \"fields\": [\n                {\n                  \"name\": \"instruction\",\n                  \"type\": \"textarea\",\n                  \"label\": \"Nội dung cần sửa\",\n                  \"required\": true,\n                  \"maxLength\": 1000\n                },\n                {\n                  \"name\": \"attachmentIds\",\n                  \"type\": \"attachments\",\n                  \"label\": \"Ảnh tham chiếu thêm (tuỳ chọn)\",\n                  \"required\": false,\n                  \"maxFiles\": 3,\n                  \"mimes\": [\n                    \"image/jpeg\",\n                    \"image/png\",\n                    \"image/webp\"\n                  ]\n                }\n              ]\n            }\n          }\n        ]\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200/201 OK\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "pm.collectionVariables.set(\"ai_card_message_id\", pm.response.json().messageId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Card vào thread (chia task)",
           "request": {
             "method": "POST",
@@ -4504,6 +4560,65 @@
           ]
         },
         {
+          "name": "Yêu cầu sửa ảnh AI (edit_ai_image)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/client/v1/chat/messages/{{ai_card_message_id}}/actions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "client",
+                "v1",
+                "chat",
+                "messages",
+                "{{ai_card_message_id}}",
+                "actions"
+              ]
+            },
+            "description": "`:id` = **card ảnh AI trong thread** (`header.kind: \"AI\"`), không phải card đơn — lấy từ \"Card ảnh AI vào thread\" (Bot API). `attachmentIds`: tối đa 3 ảnh đã upload qua CMS.\n\nCMS trả `toast` + `closeForm`, **không** trả `card`; bản mới tới sau dưới dạng card mới trong thread. Bị từ chối → `toast.type: \"error\"`, `closeForm: false`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"edit_ai_image\",\n  \"values\": {\n    \"instruction\": \"Đổi nền sang xanh đậm, giữ nguyên chiếc cúp\",\n    \"attachmentIds\": []\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cms_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 (CMS) hoac 400/403 (fake / khong co quyen / chua co card AI)\", () => pm.expect(pm.response.code).to.be.oneOf([200, 400, 403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Gửi form tạo yêu cầu",
           "request": {
             "method": "POST",
@@ -4528,10 +4643,10 @@
                 "submit"
               ]
             },
-            "description": "FE gửi `teamId`, `normItemId`, `quantity`, `size`, `urgencyCode`… trong `values`; Chat **không diễn giải**, chuyển nguyên sang CMS trong event `form.submit` rồi trả `toast`/`closeForm` cho UI. Gửi trong thread thì thêm `context.threadRootId`.\n\n`assigneeOpenId` (ô **Người nhận**): `\"\"` / bỏ field = bot tự giao (mặc định); `members[].openId` từ CMS `GET /suggest-assignee` = giao thẳng người đó.",
+            "description": "FE gửi `teamId`, `normItemId`, `quantity`, `size`, `urgencyCode`… trong `values`; Chat **không diễn giải**, chuyển nguyên sang CMS trong event `form.submit` rồi trả `toast`/`closeForm` cho UI. Gửi trong thread thì thêm `context.threadRootId`.\n\n`assigneeOpenId` (ô **Người nhận**): `\"\"` / bỏ field = bot tự giao (mặc định); `members[].openId` từ CMS `GET /suggest-assignee` = giao thẳng người đó.\n\n`attachmentIds`: id tệp đã upload qua CMS (`/attachments/presign` → PUT → `/attachments/confirm`), vd `[812, 813]`; Chat chuyển nguyên, không xử lý file.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"values\": {\n    \"kind\": \"task\",\n    \"teamId\": \"27\",\n    \"normItemId\": \"74\",\n    \"title\": \"Banner Tết 2027\",\n    \"brief\": \"Tông đỏ vàng, có logo\",\n    \"quantity\": \"2\",\n    \"size\": \"1200x628\",\n    \"urgencyCode\": \"normal\",\n    \"useAI\": false,\n    \"assigneeOpenId\": \"\"\n  },\n  \"context\": {\n    \"groupId\": \"{{group_id}}\"\n  }\n}",
+              "raw": "{\n  \"values\": {\n    \"kind\": \"task\",\n    \"teamId\": \"27\",\n    \"normItemId\": \"74\",\n    \"title\": \"Banner Tết 2027\",\n    \"brief\": \"Tông đỏ vàng, có logo\",\n    \"quantity\": \"2\",\n    \"size\": \"1200x628\",\n    \"urgencyCode\": \"normal\",\n    \"useAI\": false,\n    \"assigneeOpenId\": \"\",\n    \"attachmentIds\": []\n  },\n  \"context\": {\n    \"groupId\": \"{{group_id}}\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"

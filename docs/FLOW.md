@@ -349,6 +349,7 @@ Action CMS đang dùng (cập nhật 20/11/2026) — Chat không cần biết da
 | `adjust_status` | admin, trợ lý | `status`, `note` (bắt buộc khi `held`) |
 | `split_task` | admin, trợ lý | `parts[]` |
 | `sync_delivery_drive` | người nhận, admin, trợ lý | không có |
+| `edit_ai_image` trên card ảnh AI (24/12/2026) | người order, người nhận, admin, trợ lý | `instruction`, `attachmentIds` (tuỳ chọn, ≤ 3 ảnh) |
 | `accept_task` trên card phần 2..N | người nhận phần đó | `{}` (nút confirm, không có form) |
 
 > ⚠️ Khoá là **`action`**, KHÔNG phải `actionId`. Sai tên thì card vẫn tạo được nhưng bấm nút trả
@@ -722,11 +723,15 @@ và upsert theo `id`.
 
 `values` có những trường gì là hợp đồng **CMS ↔ FE** (`CHAT_SERVICE_INTEGRATION.md` mục 6.2, CMS
 `CHAT_SERVICE_UI_API.md` A12): `kind`, `teamId`, `normItemId`, `title`, `brief`, `quantity`, `size`,
-`urgencyCode`, `useAI`, `assigneeOpenId`. Thêm trường mới **không phải sửa Chat**.
+`urgencyCode`, `useAI`, `assigneeOpenId`, `attachmentIds`. Thêm trường mới **không phải sửa Chat**.
 
 **`assigneeOpenId`** (ô Người nhận, 07/12/2026): mặc định **không chọn** → gửi `""` / bỏ field = bot tự
 giao (không ai rảnh → đơn "Xếp hàng"). Chọn một người (`members[].openId` của CMS `GET /suggest-assignee`)
 → CMS giao thẳng người đó, kể cả đang bận; không thuộc tổ / nghỉ phép → `toast.type: "error"`.
+
+**`attachmentIds`** (24/12/2026): mảng id tệp FE đã upload qua **CMS** (`POST /attachments/presign` → PUT S3 →
+`POST /attachments/confirm`). Chat chuyển nguyên mảng, không tải / lưu / kiểm tệp. Card đơn có thêm khối
+`links` "Tệp đính kèm (n)".
 
 ---
 
@@ -744,7 +749,7 @@ FE ──1──► CHAT  POST /api/client/v1/chat/messages/{messageId}/actions
                 CMS cập nhật đơn (khoá lạc quan theo cardVersion)
           CHAT ◄──3── CMS  200 {ok, toast, closeForm, card, cardVersion:2}
 
-          ok=true → CHAT ghi 1 tin system vào THREAD của card (card con → thread gốc):
+          ok=true, toast ≠ error → CHAT ghi 1 tin system vào THREAD của card (card con → thread gốc):
                "SKY · Nhận việc"  metadata.kind="card_action" {action, values, card_message_id, card_version}
           CHAT thay card nếu cardVersion LỚN HƠN bản đang lưu
                ══► realtime "message" (mỗi người một bản card đã lọc)
@@ -774,7 +779,11 @@ curl -s -X POST "$BASE/api/client/v1/chat/messages/$CARD/actions" \
 | `values` | dữ liệu form của nút (nếu nút có form), Chat chuyển nguyên sang CMS |
 
 Lỗi nghiệp vụ: CMS vẫn trả **200** nhưng `toast.type: "error"`, `closeForm: false`, **không có
-`card`** → FE chỉ hiện toast, giữ nguyên card cũ.
+`card`** → FE chỉ hiện toast, giữ nguyên card cũ. Chat **không** ghi dòng diễn biến vào thread.
+
+**`edit_ai_image`** (24/12/2026): `messageId` là card ảnh AI **trong thread** (`header.kind: "AI"`). CMS không trả
+`card` mà gửi card AI **mới** ("Bản 2"…) bằng `POST /bot/v1/messages/:id/thread`, rồi `PATCH` card cũ để gỡ nút.
+Card AI trùng `header.code` với card đơn nên `GET /chat/cards/{code}` bỏ qua `kind = "AI"`.
 
 ---
 

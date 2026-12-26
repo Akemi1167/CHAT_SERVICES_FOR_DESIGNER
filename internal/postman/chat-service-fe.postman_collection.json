@@ -120,6 +120,11 @@
       "type": "string"
     },
     {
+      "key": "ai_card_message_id",
+      "value": "",
+      "type": "string"
+    },
+    {
       "key": "groups_cursor",
       "value": "",
       "type": "string"
@@ -599,7 +604,7 @@
             "description": "`values` do **CMS** định nghĩa (spec mục 6.2), Chat chuyển nguyên không đọc. `teamId` phải là tổ **thuộc nhóm này** — lấy từ `groups[].cms.teams[].id` ở bước 2.1.\n\n⚠️ **`statusCode: 200` và `ok: true` KHÔNG có nghĩa là tạo được đơn.** Kết quả nghiệp vụ nằm ở `toast.type` và `closeForm`:\n\n```js\nif (el.toast) toast(el.toast.text, el.toast.type);\nif (el.closeForm) closeForm();   // false = chưa xong, giữ form để sửa\n```\n\nGửi tổ không thuộc nhóm → `toast: {type:\"error\", text:\"Chọn tổ thực hiện thuộc nhóm này\"}`, `closeForm: false`.\n\n**Card đơn không đến từ response này.** Nó xuất hiện qua realtime khi CMS đẩy card vào nhóm — FE chỉ cần nghe event `message` và upsert theo `id`.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"values\": {\n    \"kind\": \"task\",\n    \"teamId\": \"{{team_id_cms}}\",\n    \"normItemId\": \"74\",\n    \"title\": \"Banner Tết 2027\",\n    \"brief\": \"Tông đỏ vàng, có logo\",\n    \"quantity\": \"2\",\n    \"size\": \"1200x628\",\n    \"urgencyCode\": \"normal\",\n    \"useAI\": false,\n    \"assigneeOpenId\": \"\"\n  },\n  \"context\": {\n    \"groupId\": \"{{group_id}}\"\n  }\n}",
+              "raw": "{\n  \"values\": {\n    \"kind\": \"task\",\n    \"teamId\": \"{{team_id_cms}}\",\n    \"normItemId\": \"74\",\n    \"title\": \"Banner Tết 2027\",\n    \"brief\": \"Tông đỏ vàng, có logo\",\n    \"quantity\": \"2\",\n    \"size\": \"1200x628\",\n    \"urgencyCode\": \"normal\",\n    \"useAI\": false,\n    \"assigneeOpenId\": \"\",\n    \"attachmentIds\": []\n  },\n  \"context\": {\n    \"groupId\": \"{{group_id}}\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1744,6 +1749,65 @@
           ]
         },
         {
+          "name": "Yêu cầu sửa ảnh AI (edit_ai_image)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/client/v1/chat/messages/{{ai_card_message_id}}/actions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "client",
+                "v1",
+                "chat",
+                "messages",
+                "{{ai_card_message_id}}",
+                "actions"
+              ]
+            },
+            "description": "`:id` = **card ảnh AI trong thread** (`header.kind: \"AI\"`), không phải card đơn — lấy từ \"Card ảnh AI vào thread\" (Bot API). `attachmentIds`: tối đa 3 ảnh đã upload qua CMS.\n\nCMS trả `toast` + `closeForm`, **không** trả `card`; bản mới tới sau dưới dạng card mới trong thread. Bị từ chối → `toast.type: \"error\"`, `closeForm: false`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"edit_ai_image\",\n  \"values\": {\n    \"instruction\": \"Đổi nền sang xanh đậm, giữ nguyên chiếc cúp\",\n    \"attachmentIds\": []\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cms_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 (CMS) hoac 400/403 (fake / khong co quyen / chua co card AI)\", () => pm.expect(pm.response.code).to.be.oneOf([200, 400, 403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Gửi form tạo yêu cầu",
           "request": {
             "method": "POST",
@@ -1768,10 +1832,10 @@
                 "submit"
               ]
             },
-            "description": "FE gửi `teamId`, `normItemId`, `quantity`, `size`, `urgencyCode`… trong `values`; Chat **không diễn giải**, chuyển nguyên sang CMS trong event `form.submit` rồi trả `toast`/`closeForm` cho UI. Gửi trong thread thì thêm `context.threadRootId`.\n\n`assigneeOpenId` (ô **Người nhận**): `\"\"` / bỏ field = bot tự giao (mặc định); `members[].openId` từ CMS `GET /suggest-assignee` = giao thẳng người đó.",
+            "description": "FE gửi `teamId`, `normItemId`, `quantity`, `size`, `urgencyCode`… trong `values`; Chat **không diễn giải**, chuyển nguyên sang CMS trong event `form.submit` rồi trả `toast`/`closeForm` cho UI. Gửi trong thread thì thêm `context.threadRootId`.\n\n`assigneeOpenId` (ô **Người nhận**): `\"\"` / bỏ field = bot tự giao (mặc định); `members[].openId` từ CMS `GET /suggest-assignee` = giao thẳng người đó.\n\n`attachmentIds`: id tệp đã upload qua CMS (`/attachments/presign` → PUT → `/attachments/confirm`), vd `[812, 813]`; Chat chuyển nguyên, không xử lý file.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"values\": {\n    \"kind\": \"task\",\n    \"teamId\": \"27\",\n    \"normItemId\": \"74\",\n    \"title\": \"Banner Tết 2027\",\n    \"brief\": \"Tông đỏ vàng, có logo\",\n    \"quantity\": \"2\",\n    \"size\": \"1200x628\",\n    \"urgencyCode\": \"normal\",\n    \"useAI\": false,\n    \"assigneeOpenId\": \"\"\n  },\n  \"context\": {\n    \"groupId\": \"{{group_id}}\"\n  }\n}",
+              "raw": "{\n  \"values\": {\n    \"kind\": \"task\",\n    \"teamId\": \"27\",\n    \"normItemId\": \"74\",\n    \"title\": \"Banner Tết 2027\",\n    \"brief\": \"Tông đỏ vàng, có logo\",\n    \"quantity\": \"2\",\n    \"size\": \"1200x628\",\n    \"urgencyCode\": \"normal\",\n    \"useAI\": false,\n    \"assigneeOpenId\": \"\",\n    \"attachmentIds\": []\n  },\n  \"context\": {\n    \"groupId\": \"{{group_id}}\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
